@@ -58,3 +58,16 @@ jobs:
 
       - name: Race tests
         run: make MODULES= test-race
+
+      - name: Install pinned Rust toolchain
+        run: |
+          channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          if [[ -z "${channel}" ]]; then
+            echo "rust-toolchain.toml channel not found" >&2
+            exit 1
+          fi
+          rustup toolchain install "${channel}" --component rustfmt --component clippy --profile minimal
+          rustup default "${channel}"
+
+      - name: Rust client
+        run: make rust
