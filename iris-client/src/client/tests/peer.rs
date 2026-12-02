@@ -1,5 +1,6 @@
 use std::future::{Future, pending};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::{Buf, Bytes};
@@ -62,6 +63,7 @@ pub fn authority() -> Authority {
 pub struct Peer {
     pub authority: Authority,
     connections: Connections,
+    going_away: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -69,6 +71,12 @@ impl Server {
         self.peer
             .as_ref()
             .map_or(0, |peer| lock(&peer.connections).len())
+    }
+
+    pub fn go_away_after_each_request(&self) {
+        if let Some(peer) = &self.peer {
+            peer.going_away.store(true, Ordering::SeqCst);
+        }
     }
 
     pub fn close_connections(&self) {
@@ -110,12 +118,14 @@ where
     let handler: Handler = Arc::new(move |turn| Box::pin(handler(turn)));
     let log = Arc::new(Log::default());
     let connections = Connections::default();
-    let task = tokio::spawn(accept(
-        endpoint,
+    let going_away = Arc::new(AtomicBool::new(false));
+    let shared = Shared {
         handler,
-        Arc::clone(&log),
-        Arc::clone(&connections),
-    ));
+        log: Arc::clone(&log),
+        connections: Arc::clone(&connections),
+        going_away: Arc::clone(&going_away),
+    };
+    let task = tokio::spawn(accept(endpoint, shared));
     Server {
         address,
         log,
@@ -123,36 +133,30 @@ where
         peer: Some(Peer {
             authority,
             connections,
+            going_away,
         }),
     }
 }
 
-async fn accept(
-    endpoint: quinn::Endpoint,
+#[derive(Clone)]
+struct Shared {
     handler: Handler,
     log: Arc<Log>,
     connections: Connections,
-) {
+    going_away: Arc<AtomicBool>,
+}
+
+async fn accept(endpoint: quinn::Endpoint, shared: Shared) {
     while let Some(incoming) = endpoint.accept().await {
-        tokio::spawn(connection(
-            incoming,
-            Arc::clone(&handler),
-            Arc::clone(&log),
-            Arc::clone(&connections),
-        ));
+        tokio::spawn(connection(incoming, shared.clone()));
     }
 }
 
-async fn connection(
-    incoming: quinn::Incoming,
-    handler: Handler,
-    log: Arc<Log>,
-    connections: Connections,
-) {
+async fn connection(incoming: quinn::Incoming, shared: Shared) {
     let Ok(quic) = incoming.await else {
         return;
     };
-    lock(&connections).push(quic.clone());
+    lock(&shared.connections).push(quic.clone());
     let Ok(mut h3) = h3::server::builder()
         .build::<_, Bytes>(h3_quinn::Connection::new(quic.clone()))
         .await
@@ -162,10 +166,16 @@ async fn connection(
     while let Ok(Some(resolver)) = h3.accept().await {
         tokio::spawn(exchange(
             resolver,
-            Arc::clone(&handler),
-            Arc::clone(&log),
+            Arc::clone(&shared.handler),
+            Arc::clone(&shared.log),
             quic.clone(),
         ));
+        if shared.going_away.load(Ordering::SeqCst) {
+            let _ = h3.shutdown(0).await;
+        }
+    }
+    if shared.going_away.load(Ordering::SeqCst) {
+        pending::<()>().await;
     }
 }
 
@@ -196,15 +206,21 @@ async fn exchange(
 }
 
 async fn answer(reply: Reply, stream: &mut Stream, quic: &quinn::Connection) {
-    let Reply::Respond {
-        status,
-        headers,
-        body,
-        ending,
-    } = reply
-    else {
-        quic.close(0_u32.into(), b"scripted abort");
-        return;
+    let (status, headers, body, ending) = match reply {
+        Reply::Respond {
+            status,
+            headers,
+            body,
+            ending,
+        } => (status, headers, body, ending),
+        Reply::Abort => {
+            quic.close(0_u32.into(), b"scripted abort");
+            return;
+        }
+        Reply::Reject => {
+            stream.stop_stream(h3::error::Code::H3_REQUEST_REJECTED);
+            return;
+        }
     };
     let mut response = http::Response::new(());
     *response.status_mut() = status;

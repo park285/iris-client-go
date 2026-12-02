@@ -176,6 +176,7 @@ pub enum Reply {
         ending: Ending,
     },
     Abort,
+    Reject,
 }
 
 impl Reply {

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::{Buf, Bytes};
+use h3::error::{Code, StreamError};
 use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, Uri};
 use quinn::crypto::rustls::{HandshakeData, QuicClientConfig};
@@ -277,50 +278,102 @@ impl H3Transport {
         Ok(fresh)
     }
 
+    async fn forget(&self, stale: &Arc<Connection>) {
+        let mut cached = self.cached.lock().await;
+        if cached
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stale))
+        {
+            *cached = None;
+        }
+    }
+
     pub(crate) async fn send(
         &self,
         base: &BaseEndpoint,
         request: &Outgoing,
     ) -> Result<Incoming, Error> {
         let connection = self.connection(base).await?;
-        let message = message(base, request)?;
-        let mut sender = connection.sender.clone();
-        let mut stream = sender
-            .send_request(message)
-            .await
-            .map_err(|error| transport_failure(&error))?;
-        for chunk in &request.body {
-            stream
-                .send_data(chunk.clone())
-                .await
-                .map_err(|error| transport_failure(&error))?;
-        }
-        stream
-            .finish()
-            .await
-            .map_err(|error| transport_failure(&error))?;
-        let parts = loop {
-            let response = stream
-                .recv_response()
-                .await
-                .map_err(|error| transport_failure(&error))?;
-            if !response.status().is_informational() {
-                break response.into_parts().0;
+        match exchange(Arc::clone(&connection), base, request).await {
+            Ok(incoming) => Ok(incoming),
+            Err(Failure::Failed(error)) => Err(error),
+            Err(Failure::Unprocessed(_)) => {
+                self.forget(&connection).await;
+                let fresh = self.connection(base).await?;
+                exchange(fresh, base, request)
+                    .await
+                    .map_err(Failure::into_error)
             }
-        };
-        Ok(Incoming {
-            status: parts.status.as_u16(),
-            headers: parts.headers,
-            body: Body::H3(Box::new(Stream {
-                inner: stream,
-                _connection: connection,
-            })),
-        })
+        }
     }
 
     pub(crate) async fn close(&self) {
         self.cached.lock().await.take();
     }
+}
+
+enum Failure {
+    Unprocessed(Error),
+    Failed(Error),
+}
+
+impl Failure {
+    fn of(error: &StreamError) -> Self {
+        let unprocessed = match error {
+            StreamError::RemoteClosing { .. } => true,
+            StreamError::RemoteTerminate { code, .. } => *code == Code::H3_REQUEST_REJECTED,
+            _ => false,
+        };
+        let error = transport_failure(error);
+        if unprocessed {
+            Self::Unprocessed(error)
+        } else {
+            Self::Failed(error)
+        }
+    }
+
+    fn into_error(self) -> Error {
+        match self {
+            Self::Unprocessed(error) | Self::Failed(error) => error,
+        }
+    }
+}
+
+async fn exchange(
+    connection: Arc<Connection>,
+    base: &BaseEndpoint,
+    request: &Outgoing,
+) -> Result<Incoming, Failure> {
+    let message = message(base, request).map_err(Failure::Failed)?;
+    let mut sender = connection.sender.clone();
+    let mut stream = sender
+        .send_request(message)
+        .await
+        .map_err(|error| Failure::of(&error))?;
+    for chunk in &request.body {
+        stream
+            .send_data(chunk.clone())
+            .await
+            .map_err(|error| Failure::of(&error))?;
+    }
+    stream.finish().await.map_err(|error| Failure::of(&error))?;
+    let parts = loop {
+        let response = stream
+            .recv_response()
+            .await
+            .map_err(|error| Failure::of(&error))?;
+        if !response.status().is_informational() {
+            break response.into_parts().0;
+        }
+    };
+    Ok(Incoming {
+        status: parts.status.as_u16(),
+        headers: parts.headers,
+        body: Body::H3(Box::new(Stream {
+            inner: stream,
+            _connection: connection,
+        })),
+    })
 }
 
 fn negotiated_h3(quic: &quinn::Connection) -> Result<(), Error> {

@@ -207,3 +207,31 @@ async fn client_redials_after_the_peer_closes_the_connection() {
     client.ping().await.expect("ping after peer close");
     assert_eq!(server.connections(), 2);
 }
+
+#[tokio::test]
+async fn request_after_goaway_redials_once() {
+    let server = ready_server();
+    server.go_away_after_each_request();
+    let client = server.client();
+    client.ping().await.expect("first ping");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    client.ping().await.expect("ping after GOAWAY");
+    assert_eq!((server.requests().len(), server.connections()), (2, 2));
+}
+
+#[tokio::test]
+async fn rejected_request_is_resent_once_on_a_fresh_connection() {
+    let server = serve_h3(|turn| {
+        ready(if turn.attempt == 1 {
+            Reply::Reject
+        } else {
+            Reply::text(200, "ok")
+        })
+    });
+    server.client().ping().await.expect("ping after rejection");
+    assert_eq!((server.requests().len(), server.connections()), (2, 2));
+    let refusing = serve_h3(|_| ready(Reply::Reject));
+    let error = refusing.client().ping().await.expect_err("rejected twice");
+    assert!(error.is_transport(), "{error}");
+    assert_eq!(refusing.requests().len(), 2);
+}
