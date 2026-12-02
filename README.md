@@ -259,6 +259,46 @@ Go 구현과 다른 점은 다음과 같습니다.
 - 등록은 `seal`이 `Registry`를 돌려주는 형태라 봉인 전 조회와 봉인 뒤 등록이 없습니다. `SettingsValidated`·`Runtime` 필드는 없고,
   큐 표본은 생성자로만 만들어 음수 깊이 같은 잘못된 값을 표현할 수 없습니다.
 
+## Rust 크레이트 (sqlitedb)
+
+`sqlitedb/`는 shared-go `sqlite/sqlitedb`를 옮긴 크레이트입니다. 데이터베이스 파일 하나를 쓰기 연결 하나와 읽기 연결 풀로 열고,
+쓰기 순서 관문(우선 쓰기 먼저), 마이그레이션 원장, 주기적 WAL 체크포인트와 통계 갱신, 유휴 연결 정리를 맡습니다. 엔진은
+rusqlite 0.43.0 `bundled`의 SQLite 3.54.1로, Go 드라이버(ncruces go-sqlite3 v0.38.1)와 같은 판입니다.
+
+| shared-go `sqlitedb` | Rust |
+|---|---|
+| `Open`, `Attach`, `Options`, `Close` | `Db::open`, `Db::attach`, `Options`, `Db::close` |
+| `LoadMigrations`, `Migrate` | `Migration::new(이름, include_str!(...))` 목록과 `Db::migrate` |
+| `WriteTx`, `WithWritePriority`, `ErrCommit` | `Db::write(WriteOptions { priority, deadline }, \|tx\| ...)`, `Priority::High`, `WriteError::CommitUnknown` |
+| `Reader()` | `Db::read(\|connection\| ...)`. 닫힘의 오류 형식은 `From<sqlitedb::Error>`를 구현하며, `rusqlite::Error`는 `?`로 `sqlitedb::Error`가 됩니다. |
+| `MustQuery` | `include_str!` |
+
+`Db::write`의 결과는 넷으로 나뉩니다. `NotStarted`는 관문이나 `BEGIN`에서 멈춰 실행하지 않은 경우, `Aborted(E)`는 닫힘이 돌려준
+오류로 되돌린 경우, `Expired`는 닫힘은 끝났지만 기한이 지나 되돌린 경우, `CommitUnknown`은 `COMMIT`이 실패해 결과를 모르는 경우입니다.
+기한은 관문 대기, SQLite 잠금 대기(busy timeout을 남은 시간으로 줄임), 닫힘 안의 문장 실행(진행 처리기로 중단)을 함께 묶고,
+쓰기가 끝나면 해제되어 다음 쓰기에 남지 않습니다. 기한이 이미 지났으면 Go처럼 닫힘을 부르지 않고 `NotStarted`로 끝납니다.
+
+Go와 같은 점은 다음과 같습니다. 같은 파일을 Go와 Rust가 번갈아 열어 아래 동작이 같음을 확인했습니다.
+
+- 마이그레이션 원장의 순번·이름·SHA-256과 drift·모르는 마이그레이션 판정. 한쪽이 적용한 원장을 다른 쪽이 그대로 이어 씁니다.
+- 현재 Go 구현을 쓰는 소비자의 실제 마이그레이션 3개를 각각 적용한 스키마와 원장, 그 소비자들의 쿼리 230개 준비 결과(모두 성공).
+- `<경로>.lock`의 flock 소유 배타(양방향), 상대 런타임이 소유한 파일에 attach해서 쓴 값, 디렉터리 0700·잠금 파일 0600·데이터베이스와 WAL·SHM 0644.
+- 옵션 판정 12건 가운데 11건(아래 busy timeout 상한만 다름). 쓰기 연결 설정(WAL, `synchronous=FULL`, `foreign_keys`, `journal_size_limit`,
+  `busy_timeout`)과 그 확인, 읽기 연결의 `query_only`, `PRAGMA optimize` 값, 주기 체크포인트(PASSIVE)와 닫을 때의 TRUNCATE,
+  이 프로세스의 읽기가 남았을 때의 `CheckpointIncomplete`는 Go 시험 25개의 동작을 옮긴 시험으로 고정했습니다.
+
+Go 구현과 다른 점은 다음과 같습니다.
+
+- 마이그레이션 목록은 디렉터리를 읽지 않고 호출자가 넘기므로, 이름이 `.sql`로 끝나고 이름 순으로 정렬되어 있어야 합니다.
+  Go `LoadMigrations`가 디렉터리 순서로 보장하던 조건입니다.
+- 닫힘이 끝난 뒤 기한이 지난 쓰기를 Go는 커밋 실패(`ErrCommit`)로 알리지만, Rust는 되돌린 뒤 `Expired`로 알립니다. 쓰기 future를
+  중간에 버리면 관문 대기 중에는 시작하지 않고, 실행 중에는 끝까지 실행되며 호출자는 결과를 받지 못합니다. 결과가 필요하면 기한을 씁니다.
+- busy timeout은 1 ms 이상 `i32::MAX` 밀리초 이하만 받습니다. Go는 더 긴 값을 옵션에서 받은 뒤 쓰기 연결 설정 확인에서 실패합니다.
+- 모든 연결이 큰따옴표 문자열 리터럴을 거부합니다. Go 드라이버 빌드(`SQLITE_DQS=0`)와 같은 동작을 연결 설정으로 맞췄습니다.
+- 엔진 빌드 옵션이 다릅니다. Go 빌드에만 수학 함수, `generate_series`, `decimal`·`ieee754`·`uuid`·`regexp`·`base64` 함수와
+  `LIKE_DOESNT_MATCH_BLOBS`·`STRICT_SUBTYPE`이 있고, FTS·R-Tree·`dbstat`은 Rust 빌드에만 있습니다.
+- 공개 `Checkpoint`와 `Writer()`·`Reader()`의 원시 풀 접근은 두지 않았습니다. 이를 부르는 소비자 코드가 없습니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -644,6 +684,7 @@ iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증,
 iris-h3/           # Rust 크레이트: HTTP/3 클라이언트·서버·인증서 재적재(iris-client와 shared-go transport/h3 이식)
 jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
 kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
+sqlitedb/          # Rust 크레이트: SQLite 쓰기 관문·읽기 풀·마이그레이션 원장(shared-go sqlite/sqlitedb 이식)
 workercontract/    # Rust 크레이트: Stack Worker Contract v1 프로필·진단·지표(shared-go workercontract 이식)
 ```
 

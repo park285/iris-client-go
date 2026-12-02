@@ -7,6 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust sqlitedb 크레이트 추가:** shared-go `sqlite/sqlitedb`를 `sqlitedb/` 크레이트(rusqlite 0.43.0 `bundled`, SQLite 3.54.1)로 옮겼습니다. 쓰기 연결 하나와 읽기 풀, 우선 쓰기 관문, 마이그레이션 원장, 주기 체크포인트·통계 갱신·유휴 연결 정리를 Go와 같게 두고, 같은 파일을 Go와 번갈아 열어 원장·소유 잠금·attach 쓰기·옵션 판정·파일 권한을 대조했습니다. 쓰기는 기한을 받아 결과를 시작 안 됨·되돌림·기한 초과·커밋 결과 모름으로 나눕니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust workercontract 크레이트 추가:** shared-go `pkg/workercontract`(Stack Worker Contract v1)를 `workercontract/` 크레이트로 옮겼습니다. 프로필 판정과 해시, 진단 봉투, Prometheus 계열 20개의 이름·라벨이 Go와 같으며, 고정 자료와 변형 92건, 프로필 파일 감시 경로 14가지로 Go와 판정을 대조했습니다. 등록은 `RegistryBuilder`의 `seal`로 닫고, 지표 값은 소수로 씁니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust healthprobe 크레이트 추가:** shared-go `transport/healthprobe.RunMain`을 `healthprobe::run_main`으로 옮겼습니다. 인자 형식, 사용법 문구, 종료 코드, 동시 확인과 첫 실패 취소, 4초 제한, 64 KiB 본문 한도, `X-API-Key`, `HEALTHCHECK_CA_CERT_FILE`·`HEALTHCHECK_SERVER_NAME`은 Go와 같습니다. 리다이렉트는 따라가지 않으며, `https`에는 CA 파일이 필요하고 클라이언트 인증서 환경 변수는 오류로 알립니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust iris-h3 크레이트 추가:** `iris-client`의 HTTP/3 연결(TLS 1.3·ring, ALPN 확인, QUIC 설정), 연결 재사용, GOAWAY·거부 요청 1회 재전송, dial guard, CA 묶음 검증을 `iris-h3/` 크레이트로 옮겼습니다. `iris-client`는 이 크레이트 위에서 같은 오류 문구와 분류를 유지합니다. 같은 크레이트에 shared-go `transport/h3`의 서버와 인증서 재적재를 옮긴 `Server`를 더했습니다. CA 묶음에 든 인증서를 서버가 그대로 내밀면 Go처럼 이름·유효 기간·서버 용도만 확인하고 신뢰하므로, `iris-client`도 서버 leaf 인증서를 CA 파일로 지정한 구성에 접속합니다. 공개 Go API는 바뀌지 않습니다.
