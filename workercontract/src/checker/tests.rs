@@ -7,7 +7,7 @@ use rustix::fs::{CWD, FileType, Mode, mknodat};
 use tempfile::TempDir;
 
 use super::ProfileFileChecker;
-use crate::profile::{ProfileFileErrorCode, load_from};
+use crate::profile::{ProfileFileErrorCode, load_profile_from};
 use crate::tests::{CHATBOT, at, valid_profile_path, valid_profile_text, write_file};
 use crate::{PROFILE_FILE_ENV, PROFILE_SOURCE_FILE_ENV, ProfileFileStatus, load_profile_file};
 
@@ -98,7 +98,7 @@ fn unopenable_paths_are_unreadable() {
         PROFILE_SOURCE_FILE_ENV => Some(source.clone().into()),
         _ => None,
     };
-    let observed = load_from(CHATBOT, &lookup).unwrap();
+    let observed = load_profile_from(CHATBOT, &lookup).unwrap();
     assert_eq!(observed.hash(), loaded.hash());
     assert_eq!(
         ProfileFileChecker::new(&observed, at(7)).status(),
@@ -117,7 +117,7 @@ fn a_desired_source_is_compared_at_creation() {
         PROFILE_SOURCE_FILE_ENV => Some(desired.clone().into()),
         _ => None,
     };
-    let loaded = load_from(CHATBOT, &lookup).unwrap();
+    let loaded = load_profile_from(CHATBOT, &lookup).unwrap();
     assert!(ProfileFileChecker::new(&loaded, at(1)).status().matches);
     fs::write(&source, "a different, undecodable desired profile").unwrap();
     assert_eq!(

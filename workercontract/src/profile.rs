@@ -19,7 +19,7 @@ pub const PROFILE_SOURCE_FILE_ENV: &str = "STACK_WORKER_PROFILE_SOURCE_FILE";
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-type Lookup<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
+pub type ProfileLookup<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Identity<'a> {
@@ -217,10 +217,13 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, ProfileFileErrorCode> {
 }
 
 pub fn load_profile_from_env(identity: Identity<'_>) -> Result<LoadedProfile, Error> {
-    load_from(identity, &|name| std::env::var_os(name))
+    load_profile_from(identity, &|name| std::env::var_os(name))
 }
 
-pub fn load_from(identity: Identity<'_>, lookup: &Lookup<'_>) -> Result<LoadedProfile, Error> {
+pub fn load_profile_from(
+    identity: Identity<'_>,
+    lookup: &ProfileLookup<'_>,
+) -> Result<LoadedProfile, Error> {
     let path = lookup(PROFILE_FILE_ENV)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| Error::new(format!("workercontract: {PROFILE_FILE_ENV} is required")))?;
