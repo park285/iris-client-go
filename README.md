@@ -140,7 +140,8 @@ Go SDK와 다른 점은 다음과 같습니다.
 - `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
-실행합니다. `make rust-audit`는 `cargo audit`와 `deny.toml` 기준의 `cargo deny`를 경고까지 실패로 돌립니다.
+실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
+이 한도는 shared-go와 두 봇의 Go 린트 `file-length-limit`과 같습니다. `make rust-audit`는 `cargo audit`와 `deny.toml` 기준의 `cargo deny`를 경고까지 실패로 돌립니다.
 두 대상은 pre-push 게이트(`scripts/ci/pre-push-gate.sh`)에 포함됩니다. CI는 `make rust`를, security 워크플로는 `make rust-audit`를
 실행합니다. 태그 release 게이트(`scripts/ci/release-gate.sh`)는 Go 모듈만 검사합니다.
 

@@ -11,6 +11,25 @@ from pathlib import Path
 TEST_PLACEMENT_LINT = "clippy::tests_outside_test_module"
 
 
+FILE_LINE_LIMIT = 800
+
+
+def oversized_files(workspace: Path) -> list[str]:
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.rs"],
+        cwd=workspace, stdout=subprocess.PIPE, check=True,
+    )
+    failures = []
+    for name in sorted(set(filter(None, listed.stdout.decode().split("\0")))):
+        path = workspace / name
+        if not path.is_file():
+            continue
+        lines = len(path.read_bytes().splitlines())
+        if lines > FILE_LINE_LIMIT:
+            failures.append(f"{workspace}: {name} has {lines} lines; the file limit is {FILE_LINE_LIMIT}")
+    return failures
+
+
 def feature_passes(workspace: Path) -> list[tuple[str, tuple[str, ...]]]:
     metadata = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"],
@@ -54,7 +73,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("workspace", type=Path, help="Cargo workspace root")
     workspace = parser.parse_args().workspace.resolve()
-    failures = [failure for name, args in feature_passes(workspace) for failure in run_pass(workspace, name, args)]
+    failures = oversized_files(workspace) + [
+        failure for name, args in feature_passes(workspace) for failure in run_pass(workspace, name, args)
+    ]
     for failure in failures:
         print(failure, file=sys.stderr)
     return 1 if failures else 0
