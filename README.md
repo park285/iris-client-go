@@ -173,6 +173,30 @@ iris-client와 같은 작업공간·툴체인을 쓰며, 소비자는 같은 방
 외톨이 서로게이트, 제어 문자, 뒤따르는 값, 128단계를 넘는 중첩을 거부하고, 객체 멤버 순서와 숫자 표기를 보존합니다.
 iris-console gateway에서 옮겼고, `iris-client`는 serde로 디코딩하기 전에 이 파서로 본문을 검증합니다.
 
+## Rust 크레이트 (iris-h3)
+
+`iris-h3/`는 Iris·봇·gateway가 함께 쓰는 HTTP/3 계층입니다. TLS 1.3과 ring 공급자, ALPN `h3` 확인을 고정하고,
+QUIC 설정은 호출자가 `QuicSettings`로 정합니다(`QuicSettings::STACK`은 shared-go와 같은 초기 패킷 1200바이트,
+keep-alive 10초, idle 60초).
+
+| shared-go `transport/h3` | Rust |
+|---|---|
+| `NewClient`, `ClientOptions` | `iris_h3::client_config` + `Client::new(config, ClientOptions)`. 출처 하나에 연결 하나를 재사용하고, GOAWAY·`H3_REQUEST_REJECTED`로 처리되지 않은 요청은 새 연결로 한 번 다시 보냅니다. |
+| `NewServerWithTLSConfig`, `NewCertificateReloader` | `Server::bind(&ServerOptions)` + `serve(handler, shutdown)` |
+| `runtime/httpserver.WithBodyReadTimeout` | `ServerOptions::body_read_timeout`. 기한이 지나면 본문 읽기가 `Kind::TimedOut`으로 실패합니다. |
+
+handler는 `http::Request<RequestBody>`를 받아 `http::Response<Bytes>`를 돌려주며, `RequestBody`는 `http_body::Body`입니다.
+응답에 `Content-Length`가 없으면 본문 길이로 채웁니다(1xx·204·304 제외). 요청 헤더 한도는 Go와 같은 1 MiB입니다.
+`shutdown`이 끝나면 새 연결을 받지 않고 연결마다 GOAWAY를 보낸 뒤, 진행 중인 요청을 마치고 클라이언트가 연결을 닫기를
+`drain_timeout`까지 기다렸다가 남은 연결을 닫습니다. 인증서는 `reload_interval`(기본 `DEFAULT_RELOAD_INTERVAL`, 30초)마다
+다시 읽고, 읽기·해석·키 불일치에 실패하면 이전 인증서를 유지하며 같은 오류는 한 번만 경고합니다.
+
+Go 구현과 다른 점은 다음과 같습니다.
+
+- 클라이언트 인증서(mTLS)와 시스템 신뢰 저장소 기본값은 옮기지 않았습니다. 지금 이를 쓰는 소비자가 없으며, CA는 호출자가 `parse_roots`로 넘깁니다.
+- 인증서 재적재는 TLS 핸드셰이크 안에서 하지 않고, `serve`가 항상 띄우는 재적재 작업이 맡습니다.
+- 호출별 `context`와 요청 전체 제한 시간은 없습니다. 호출자가 future를 drop하거나 `tokio::time::timeout`으로 감쌉니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -554,6 +578,7 @@ webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
 iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
+iris-h3/           # Rust 크레이트: HTTP/3 클라이언트·서버·인증서 재적재(iris-client와 shared-go transport/h3 이식)
 jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
 kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
 ```

@@ -453,11 +453,14 @@ dependencies = [
  "h3",
  "h3-quinn",
  "http",
+ "http-body",
  "quinn",
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
