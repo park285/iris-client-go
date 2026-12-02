@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -34,12 +35,20 @@ pub fn parse_numbers(
     text: &str,
     number: impl FnMut(Number) -> Result<Value, Invalid>,
 ) -> Result<Value, Invalid> {
+    run(text, Tree(number))
+}
+
+pub fn validate(text: &str) -> Result<(), Invalid> {
+    run(text, Check)
+}
+
+fn run<'a, S: Sink<'a>>(text: &'a str, sink: S) -> Result<S::Value, Invalid> {
     let mut parser = Parser {
         text,
         bytes: text.as_bytes(),
         position: 0,
         depth: 0,
-        number,
+        sink,
     };
     let value = parser.value()?;
     parser.whitespace();
@@ -49,15 +58,90 @@ pub fn parse_numbers(
     Ok(value)
 }
 
-struct Parser<'a, F> {
+enum Scalar<'a> {
+    Null,
+    Bool(bool),
+    String(Cow<'a, str>),
+    Number(&'a str),
+}
+
+trait Sink<'a> {
+    type Value;
+    type Items: Default;
+    type Members: Default;
+
+    fn scalar(&mut self, scalar: Scalar<'a>) -> Result<Self::Value, Invalid>;
+    fn item(items: &mut Self::Items, value: Self::Value);
+    fn member(members: &mut Self::Members, name: Cow<'a, str>, value: Self::Value);
+    fn array(items: Self::Items) -> Self::Value;
+    fn object(members: Self::Members) -> Self::Value;
+}
+
+struct Tree<F>(F);
+
+impl<'a, F: FnMut(Number) -> Result<Value, Invalid>> Sink<'a> for Tree<F> {
+    type Value = Value;
+    type Items = Vec<Value>;
+    type Members = Vec<Member>;
+
+    fn scalar(&mut self, scalar: Scalar<'a>) -> Result<Value, Invalid> {
+        match scalar {
+            Scalar::Null => Ok(Value::Null),
+            Scalar::Bool(flag) => Ok(Value::Bool(flag)),
+            Scalar::String(text) => Ok(Value::String(text.into_owned())),
+            Scalar::Number(lexeme) => (self.0)(Number::new(lexeme)),
+        }
+    }
+
+    fn item(items: &mut Vec<Value>, value: Value) {
+        items.push(value);
+    }
+
+    fn member(members: &mut Vec<Member>, name: Cow<'a, str>, value: Value) {
+        members.push(Member {
+            name: name.into_owned(),
+            value,
+        });
+    }
+
+    fn array(items: Vec<Value>) -> Value {
+        Value::Array(items)
+    }
+
+    fn object(members: Vec<Member>) -> Value {
+        Value::Object(Object::from_parsed(members))
+    }
+}
+
+struct Check;
+
+impl<'a> Sink<'a> for Check {
+    type Value = ();
+    type Items = ();
+    type Members = ();
+
+    fn scalar(&mut self, _: Scalar<'a>) -> Result<(), Invalid> {
+        Ok(())
+    }
+
+    fn item((): &mut (), (): ()) {}
+
+    fn member((): &mut (), _: Cow<'a, str>, (): ()) {}
+
+    fn array((): ()) {}
+
+    fn object((): ()) {}
+}
+
+struct Parser<'a, S> {
     text: &'a str,
     bytes: &'a [u8],
     position: usize,
     depth: usize,
-    number: F,
+    sink: S,
 }
 
-impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
+impl<'a, S: Sink<'a>> Parser<'a, S> {
     fn whitespace(&mut self) {
         while let Some(b' ' | b'\t' | b'\n' | b'\r') = self.bytes.get(self.position) {
             self.position += 1;
@@ -68,25 +152,28 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
         self.bytes.get(self.position).copied()
     }
 
-    fn literal(&mut self, word: &str, value: Value) -> Result<Value, Invalid> {
+    fn literal(&mut self, word: &str, scalar: Scalar<'a>) -> Result<S::Value, Invalid> {
         if self.bytes[self.position..].starts_with(word.as_bytes()) {
             self.position += word.len();
-            Ok(value)
+            self.sink.scalar(scalar)
         } else {
             Err(Invalid)
         }
     }
 
-    fn value(&mut self) -> Result<Value, Invalid> {
+    fn value(&mut self) -> Result<S::Value, Invalid> {
         self.whitespace();
         match self.peek().ok_or(Invalid)? {
-            b'n' => self.literal("null", Value::Null),
-            b't' => self.literal("true", Value::Bool(true)),
-            b'f' => self.literal("false", Value::Bool(false)),
-            b'"' => self.string().map(Value::String),
+            b'n' => self.literal("null", Scalar::Null),
+            b't' => self.literal("true", Scalar::Bool(true)),
+            b'f' => self.literal("false", Scalar::Bool(false)),
+            b'"' => {
+                let text = self.string()?;
+                self.sink.scalar(Scalar::String(text))
+            }
             b'-' | b'0'..=b'9' => {
                 let lexeme = self.number_lexeme()?;
-                (self.number)(Number::new(lexeme))
+                self.sink.scalar(Scalar::Number(lexeme))
             }
             b'[' => self.array(),
             b'{' => self.object(),
@@ -104,39 +191,40 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
         }
     }
 
-    fn array(&mut self) -> Result<Value, Invalid> {
+    fn array(&mut self) -> Result<S::Value, Invalid> {
         self.enter()?;
-        let mut items = Vec::new();
+        let mut items = S::Items::default();
         self.whitespace();
         if self.peek() == Some(b']') {
             self.position += 1;
             self.depth -= 1;
-            return Ok(Value::Array(items));
+            return Ok(S::array(items));
         }
         loop {
-            items.push(self.value()?);
+            let value = self.value()?;
+            S::item(&mut items, value);
             self.whitespace();
             match self.peek() {
                 Some(b',') => self.position += 1,
                 Some(b']') => {
                     self.position += 1;
                     self.depth -= 1;
-                    return Ok(Value::Array(items));
+                    return Ok(S::array(items));
                 }
                 _ => return Err(Invalid),
             }
         }
     }
 
-    fn object(&mut self) -> Result<Value, Invalid> {
+    fn object(&mut self) -> Result<S::Value, Invalid> {
         self.enter()?;
-        let mut members = Vec::new();
+        let mut members = S::Members::default();
         let mut names = HashSet::new();
         self.whitespace();
         if self.peek() == Some(b'}') {
             self.position += 1;
             self.depth -= 1;
-            return Ok(Value::Object(Object::from_parsed(members)));
+            return Ok(S::object(members));
         }
         loop {
             self.whitespace();
@@ -153,14 +241,14 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
             }
             self.position += 1;
             let value = self.value()?;
-            members.push(Member { name, value });
+            S::member(&mut members, name, value);
             self.whitespace();
             match self.peek() {
                 Some(b',') => self.position += 1,
                 Some(b'}') => {
                     self.position += 1;
                     self.depth -= 1;
-                    return Ok(Value::Object(Object::from_parsed(members)));
+                    return Ok(S::object(members));
                 }
                 _ => return Err(Invalid),
             }
@@ -175,7 +263,7 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
         self.position - start
     }
 
-    fn number_lexeme(&mut self) -> Result<String, Invalid> {
+    fn number_lexeme(&mut self) -> Result<&'a str, Invalid> {
         let start = self.position;
         if self.peek() == Some(b'-') {
             self.position += 1;
@@ -202,9 +290,8 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
                 return Err(Invalid);
             }
         }
-        Ok(self.text[start..self.position].to_owned())
+        Ok(&self.text[start..self.position])
     }
-
     fn hex4(&mut self) -> Result<u32, Invalid> {
         let digits = self
             .bytes
@@ -256,10 +343,25 @@ impl<F: FnMut(Number) -> Result<Value, Invalid>> Parser<'_, F> {
         char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)).ok_or(Invalid)
     }
 
-    fn string(&mut self) -> Result<String, Invalid> {
+    fn string(&mut self) -> Result<Cow<'a, str>, Invalid> {
         self.position += 1;
+        let start = self.position;
+        loop {
+            match self.peek().ok_or(Invalid)? {
+                b'"' => {
+                    let text = &self.text[start..self.position];
+                    self.position += 1;
+                    return Ok(Cow::Borrowed(text));
+                }
+                b'\\' => return self.escaped(start).map(Cow::Owned),
+                0x00..=0x1F => return Err(Invalid),
+                _ => self.position += 1,
+            }
+        }
+    }
+
+    fn escaped(&mut self, mut start: usize) -> Result<String, Invalid> {
         let mut output = String::new();
-        let mut start = self.position;
         loop {
             let byte = self.peek().ok_or(Invalid)?;
             match byte {

@@ -7,7 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
-- **Rust jsonv 크레이트 추가:** iris-console gateway의 `jsonv`(Go `encoding/json/jsontext`와 같은 판정으로 중복 이름·잘못된 UTF-8·외톨이 서로게이트·뒤따르는 값을 거부하고 멤버 순서와 숫자 표기를 보존하는 JSON 모델)를 `jsonv/` 크레이트로 옮겼습니다. `iris-client`는 serde 위에 따로 두던 중복 이름 검사 대신 이 파서로 JSON을 검증하며, Go `encoding/json/v2`와 같은 판정을 시험으로 고정했습니다. 공개 Go API는 바뀌지 않습니다.
+- **Rust jsonv 크레이트 추가:** iris-console gateway의 `jsonv`(Go `encoding/json/jsontext`와 같은 판정으로 중복 이름·잘못된 UTF-8·외톨이 서로게이트·뒤따르는 값을 거부하고 멤버 순서와 숫자 표기를 보존하는 JSON 모델)를 `jsonv/` 크레이트로 옮겼습니다. `iris-client`는 serde 위에 따로 두던 중복 이름 검사 대신 값 트리를 만들지 않는 `jsonv::validate`로 JSON을 검증하며, Go `encoding/json/v2`와 같은 판정을 시험으로 고정했습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust kakaoformat 크레이트 추가:** shared-go `pkg/kakaoformat`의 `Render`·`EscapeMarkdown`·`CodeRanges`·`IsOpenChat`을 옮긴 `kakaoformat/` 크레이트를 작업공간에 추가했습니다. 파서는 pulldown-cmark 0.13.6이고, Go 구현이 만든 기록 6,679건과 렌더·이스케이프·코드 범위가 모두 같습니다. 무작위 입력에서 남은 차이는 README에 적었습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 크레이트 추가:** `iris-client/`에 Go SDK의 클라이언트, webhook v3 수신·검증, webhooksign을 옮긴 Rust 크레이트를 추가했습니다. 소비자는 Git 커밋을 고정해 의존합니다. `make rust`와 `make rust-audit`가 Rust 게이트이며 pre-push 게이트가 둘 다 실행하고, CI는 `make rust`를, security 워크플로는 `make rust-audit`를 실행합니다. 공개 Go API는 바뀌지 않습니다.
 - **의존성 최신화:** `quic-go`를 v0.66.0으로 올리고 CI의 `anchore/sbom-action`을 v0.24.4 커밋, uv를 0.13.10으로 고정했습니다. 공개 Go API는 바뀌지 않습니다.

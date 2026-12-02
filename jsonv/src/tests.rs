@@ -88,6 +88,39 @@ fn parse_matches_go_jsontext_edges() {
 }
 
 #[test]
+fn validate_agrees_with_the_value_parser() {
+    let deep = format!("{}{}", "[".repeat(128), "]".repeat(128));
+    let too_deep = format!("{}{}", "[".repeat(129), "]".repeat(129));
+    for input in [
+        r#"{"a":1,"\u0061":2}"#,
+        r#"{"a":{"b":1},"c":{"b":2}}"#,
+        r#"[{"x":1},{"x":2,"x":3}]"#,
+        r#"{"\ud83d\ude00":1,"😀":2}"#,
+        r#"{"a\"b":1,"a\u0022b":2}"#,
+        r#""\ud800""#,
+        r#"{"a":"\u12"}"#,
+        "\"\u{01}\"",
+        "1e400",
+        "-0.0E+1",
+        "01",
+        "[1,]",
+        "{\"a\":1} x",
+        "\u{FEFF}{}",
+        deep.as_str(),
+        too_deep.as_str(),
+    ] {
+        assert_eq!(
+            validate(input).is_ok(),
+            parse_numbers(input, |_| Ok(Value::Null)).is_ok(),
+            "{input:?}"
+        );
+    }
+    assert!(validate(r#"{"a":1,"\u0061":2}"#).is_err());
+    assert!(validate(r#"{"\ud83d\ude00":1,"😀":2}"#).is_err());
+    assert!(validate("1e400").is_ok());
+}
+
+#[test]
 fn decode_text_matches_fatal_decoder() {
     assert_eq!(decode_text(b"\xEF\xBB\xBF{}"), Some("{}"));
     assert_eq!(decode_text(&[0xC3]), None);

@@ -11,7 +11,7 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error>
 
 fn validate(bytes: &[u8]) -> Result<(), jsonv::Invalid> {
     let text = std::str::from_utf8(bytes).map_err(|_| jsonv::Invalid)?;
-    jsonv::parse_numbers(text, |_| Ok(jsonv::Value::Null)).map(drop)
+    jsonv::validate(text)
 }
 
 #[expect(
