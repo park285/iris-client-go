@@ -321,8 +321,8 @@ impl ClientBuilder {
                     server_name: &self.h3_server_name,
                     guard: self.h3_dial_guard.clone(),
                 };
-                H3Transport::new(settings)
-                    .map(Transport::H3)
+                H3Transport::new(settings, base)
+                    .map(|transport| Transport::H3(Box::new(transport)))
                     .map_err(|error| error.context("build h3 transport"))
             }
         }

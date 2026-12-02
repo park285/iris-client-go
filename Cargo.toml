@@ -1,5 +1,5 @@
 [workspace]
-members = ["iris-client", "jsonv", "kakaoformat"]
+members = ["iris-client", "iris-h3", "jsonv", "kakaoformat"]
 resolver = "3"
 
 [workspace.package]
@@ -19,6 +19,7 @@ http-body-util = "0.1.5"
 httpdate = "1.0.3"
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+iris-h3 = { path = "iris-h3" }
 jsonv = { path = "jsonv" }
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }

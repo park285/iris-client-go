@@ -429,6 +429,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "iris-h3",
  "jsonv",
  "quinn",
  "rcgen",
@@ -441,6 +442,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "iris-h3"
+version = "0.1.0"
+dependencies = [
+ "base64ct",
+ "bytes",
+ "h3",
+ "h3-quinn",
+ "http",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "tokio",
 ]
 
 [[package]]

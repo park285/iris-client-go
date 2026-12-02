@@ -6,7 +6,6 @@ mod hmac;
 mod json;
 mod media;
 mod multipart;
-mod pem;
 mod redact;
 mod reply;
 mod transport;

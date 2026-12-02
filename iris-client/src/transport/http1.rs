@@ -13,7 +13,6 @@ use hyper::body::Incoming as HyperBody;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
-use super::h3::resolve;
 use super::{Body, Driver, Incoming, Outgoing, spawn_driver, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::Error;
@@ -89,7 +88,9 @@ fn port_of(base: &BaseEndpoint) -> Result<u16, Error> {
 impl Http1Transport {
     async fn connect(base: &BaseEndpoint) -> Result<TcpStream, Error> {
         let port = port_of(base)?;
-        let address = resolve(base.hostname(), port, base.host().starts_with('[')).await?;
+        let address = iris_h3::resolve(base.hostname(), port, base.host().starts_with('['))
+            .await
+            .map_err(|error| transport_failure(&error))?;
         tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(address))
             .await
             .map_err(|_| Error::message(format!("dial tcp {address}: i/o timeout")))?
