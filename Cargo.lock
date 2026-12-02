@@ -172,6 +172,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "envutil"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -431,6 +439,19 @@ name = "httpdate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
+
+[[package]]
+name = "httputil"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "ring",
+ "subtle",
+ "tokio",
+]
 
 [[package]]
 name = "hyper"
@@ -826,6 +847,13 @@ dependencies = [
  "time",
  "x509-parser",
  "yasna",
+]
+
+[[package]]
+name = "retry"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

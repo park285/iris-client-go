@@ -7,6 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust retry·httputil·envutil 크레이트와 답장 재발급 함수 추가:** shared-go `pkg/backoff`·`pkg/retry`를 `retry/`로, `ConstantTimeStringEqual`·`ReadAllLimited`를 `httputil/`로, `core/envutil`의 값 조회·로컬 dotenv·비밀 파일 읽기를 `envutil/`(프로세스 환경을 바꾸지 않는 `Env` 스냅샷)로 옮겼습니다. `irisdurable.ReissueLadder`는 `iris_client::send_with_reissue`가 되었고, `iris_h3::RecvBody`는 `http_body::Body`를 구현해 `httputil::read_limited`로 읽습니다. 대기 계산과 재시도 사례 696가지, 본문 읽기 96가지, 환경 값·비밀 파일·dotenv 63가지, 재발급 사례 5가지를 Go 구현과 대조했으며 차이는 README에 적었습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust sqlitedb 크레이트 추가:** shared-go `sqlite/sqlitedb`를 `sqlitedb/` 크레이트(rusqlite 0.43.0 `bundled`, SQLite 3.54.1)로 옮겼습니다. 쓰기 연결 하나와 읽기 풀, 우선 쓰기 관문, 마이그레이션 원장, 주기 체크포인트·통계 갱신·유휴 연결 정리를 Go와 같게 두고, 같은 파일을 Go와 번갈아 열어 원장·소유 잠금·attach 쓰기·옵션 판정·파일 권한을 대조했습니다. 쓰기는 기한을 받아 결과를 시작 안 됨·되돌림·기한 초과·커밋 결과 모름으로 나눕니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust workercontract 크레이트 추가:** shared-go `pkg/workercontract`(Stack Worker Contract v1)를 `workercontract/` 크레이트로 옮겼습니다. 프로필 판정과 해시, 진단 봉투, Prometheus 계열 20개의 이름·라벨이 Go와 같으며, 고정 자료와 변형 92건, 프로필 파일 감시 경로 14가지로 Go와 판정을 대조했습니다. 등록은 `RegistryBuilder`의 `seal`로 닫고, 지표 값은 소수로 씁니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust healthprobe 크레이트 추가:** shared-go `transport/healthprobe.RunMain`을 `healthprobe::run_main`으로 옮겼습니다. 인자 형식, 사용법 문구, 종료 코드, 동시 확인과 첫 실패 취소, 4초 제한, 64 KiB 본문 한도, `X-API-Key`, `HEALTHCHECK_CA_CERT_FILE`·`HEALTHCHECK_SERVER_NAME`은 Go와 같습니다. 리다이렉트는 따라가지 않으며, `https`에는 CA 파일이 필요하고 클라이언트 인증서 환경 변수는 오류로 알립니다. 공개 Go API는 바뀌지 않습니다.

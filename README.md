@@ -124,6 +124,13 @@ iris-client = { git = "https://github.com/park285/iris-client-go.git", rev = "<�
 probe 전용입니다. 인증 epoch 발견과 갱신, 429 재시도, client request ID 충돌과 재발급, 16 MiB 응답 한도,
 webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
 
+답장 재발급은 `send_with_reissue(base, derive, is_pre_handoff_conflict, send)`가 맡습니다(shared-go `irisdurable.ReissueLadder.Run`).
+세대 0은 `base`를 그대로 보내고, 발급 전 충돌이면 `derive(base, 세대)`로 만든 ID로 `REPLY_REISSUE_MAX_GENERATIONS`까지 다시 보냅니다.
+`derive`에는 보통 `reissued_client_request_id`를, 충돌 판정에는 `Error::is_pre_handoff_client_request_id_conflict`를 넘깁니다.
+실패는 `ReissueFailure`의 `Rejected`(충돌이 아닌 오류와 그 세대), `Exhausted`(마지막 세대도 충돌),
+`Underivable`(다음 ID를 만들지 못함, 직전 충돌 오류를 함께 담음)로 나뉩니다. 취소는 future를 drop해 이뤄지므로 Go의 `ctx.Err()` 확인은 없습니다.
+보낸 ID 순서와 실패 분류는 Go 구현과 같은 사례 5가지로 대조했습니다.
+
 Go SDK와 다른 점은 다음과 같습니다.
 
 - 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
@@ -181,7 +188,7 @@ keep-alive 10초, idle 60초).
 
 | shared-go `transport/h3` | Rust |
 |---|---|
-| `NewClient`, `ClientOptions` | `iris_h3::client_config` + `Client::new(config, ClientOptions)`. 출처 하나에 연결 하나를 재사용하고, GOAWAY·`H3_REQUEST_REJECTED`로 처리되지 않은 요청은 새 연결로 한 번 다시 보냅니다. |
+| `NewClient`, `ClientOptions` | `iris_h3::client_config` + `Client::new(config, ClientOptions)`. 출처 하나에 연결 하나를 재사용하고, GOAWAY·`H3_REQUEST_REJECTED`로 처리되지 않은 요청은 새 연결로 한 번 다시 보냅니다. 응답 본문 `RecvBody`는 `http_body::Body`를 구현합니다. |
 | `NewServerWithTLSConfig`, `NewCertificateReloader` | `Server::bind(&ServerOptions)` + `serve(handler, shutdown)` |
 | `runtime/httpserver.WithBodyReadTimeout` | `ServerOptions::body_read_timeout`. 기한이 지나면 본문 읽기가 `Kind::TimedOut`으로 실패합니다. |
 
@@ -298,6 +305,68 @@ Go 구현과 다른 점은 다음과 같습니다.
 - 엔진 빌드 옵션이 다릅니다. Go 빌드에만 수학 함수, `generate_series`, `decimal`·`ieee754`·`uuid`·`regexp`·`base64` 함수와
   `LIKE_DOESNT_MATCH_BLOBS`·`STRICT_SUBTYPE`이 있고, FTS·R-Tree·`dbstat`은 Rust 빌드에만 있습니다.
 - 공개 `Checkpoint`와 `Writer()`·`Reader()`의 원시 풀 접근은 두지 않았습니다. 이를 부르는 소비자 코드가 없습니다.
+
+## Rust 크레이트 (retry)
+
+`retry/`는 shared-go `pkg/backoff`의 지수 대기 계산과 `pkg/retry`의 재시도 루프를 옮긴 크레이트입니다.
+
+| shared-go | Rust |
+|---|---|
+| `backoff.ComputeExponentialBackoff(attempt, base, max, jitter)` | `retry::exponential_backoff(attempt, base, max_interval, jitter)` |
+| `retry.WithRetry(ctx, RetryOptions{...}, fn)` | `retry::with_retry(&RetryOptions { .. }, \|\| async { ... })` |
+
+`RetryOptions`는 `max_attempts`, `base_delay`, `max_delay`, `jitter`, `should_retry`, `delay_override`, `on_retry`를 받습니다.
+대기 시간은 시도마다 두 배로 늘고, 덮어쓰기를 적용한 뒤 `max_delay`로 자릅니다. `on_retry`는 실패한 시도 번호(1부터)와 오류, 대기 시간을 받습니다.
+jitter는 상한을 적용한 뒤 `[0, jitter)` 범위에서 더하므로 결과가 `max_interval`을 넘을 수 있고, 최댓값에서 포화합니다.
+대기는 `tokio::time::sleep`이고 취소는 future를 drop해 이뤄집니다. 대기 계산 504가지, 재시도 사례 192가지(시도 횟수, 성공 시점,
+`should_retry` 거절, 덮어쓰기, 상한), jitter 범위 5가지를 Go 구현과 대조해 모두 같았습니다.
+
+Go 구현과 다른 점은 다음과 같습니다.
+
+- 상한 없음은 `None`입니다(Go는 0). `Duration`에는 음수가 없으므로 Go의 음수 덮어쓰기 오류가 없습니다.
+- 마지막 오류를 감싸지 않고 그대로 돌려줍니다. Go는 `ShouldRetry`가 거절한 오류를 `retry aborted by ShouldRetry predicate`로 감쌉니다.
+- 대기 함수 주입(`Sleep`)은 없고, 시험은 tokio의 멈춘 시계(`start_paused`)로 합니다.
+
+## Rust 크레이트 (httputil)
+
+`httputil/`은 shared-go `pkg/httputil`에서 소비자 둘이 함께 쓰는 두 기능만 옮겼습니다.
+
+| shared-go `httputil` | Rust |
+|---|---|
+| `ConstantTimeStringEqual` | `httputil::constant_time_eq` |
+| `ReadAllLimited`, `ErrResponseBodyTooLarge` | `httputil::read_limited(body, limit)`, `ReadError::TooLarge` |
+
+`read_limited`는 `http_body::Body`를 한도까지 모으고, 한도를 1바이트라도 넘으면 `TooLarge { limit }`로 끝냅니다. `size_hint`로 길이를
+알리는 본문(hyper `Incoming`의 `Content-Length` 등)은 그 하한이 한도를 넘으면 읽지 않고 바로 거절합니다. `iris_h3::RecvBody`는 길이를 알리지 않으므로
+`content-length` 헤더 확인은 호출자가 맡습니다. trailers 프레임은 건너뜁니다. hyper `Incoming`과 `iris_h3::RecvBody`가
+모두 `Body`이므로 같은 함수로 읽습니다. 파일처럼 `Body`가 아닌 입력은 `std::io::Read::take`로 읽습니다.
+한도·크기·조각 크기 96가지와 문자열 비교 6쌍을 Go 구현과 대조해 모두 같았습니다.
+
+## Rust 크레이트 (envutil)
+
+`envutil/`은 shared-go `core/envutil`에서 소비자들이 쓰는 값 조회, 로컬 dotenv, 비밀 파일 읽기를 옮겼습니다. 프로세스 환경은 바꾸지 않고,
+시작할 때 만든 `Env` 스냅샷에서 값을 읽습니다.
+
+| shared-go `envutil` | Rust |
+|---|---|
+| `LoadDotenv(DotenvOptions{LocalEnableKey, LocalPathKey})` | `Env::load(DotenvOptions { enable_key, path_key })` |
+| `String`, `IntE`·`Int64E`, `BoolE` | `Env::string`, `Env::int`(i64), `Env::bool` |
+| `StringOrSecretFile` | `Env::string_or_secret_file` |
+| `os.Getenv`, `os.LookupEnv` | `Env::var_os` |
+
+`Env::from_process`는 dotenv 없이 프로세스 환경만 담고, `Env::from_vars`는 주어진 쌍으로 만듭니다. dotenv는 이미 있는 키를 덮지 않으며,
+앞 줄이 정한 키도 덮지 않습니다. 줄 형식(`export ` 접두사, 바깥 따옴표 한 겹, 64 KiB 줄 한도), 활성화 키, 없는 파일과 디렉터리 처리는 Go와 같습니다.
+비밀 파일은 Go처럼 symlink, 정규 파일이 아닌 것, 소유자 읽기가 없거나 그룹 쓰기·실행·다른 사용자 권한이 있는 것, 빈 내용을 거부하고,
+열기 전후의 파일이 같은지 확인하며, 오류에 값을 넣지 않습니다. 값 29가지, 비밀 파일 17가지, dotenv 17가지를 Go 구현과 대조했고,
+아래 차이 말고는 같았습니다.
+
+Go 구현과 다른 점은 다음과 같습니다.
+
+- UTF-8이 아닌 환경 값, dotenv 파일, 비밀 파일은 오류입니다. `var_os`는 원래 바이트를 그대로 돌려줍니다.
+- dotenv가 중간 줄에서 실패하면 아무 값도 적용하지 않습니다. Go는 실패한 줄 앞까지 프로세스 환경에 남깁니다.
+- 서비스 dotenv(`EnvFileKey`·`RequireStaticSecretsKey`·`DefaultPath`), `LocalPaths`, `StringRaw`·`DurationE`·`List`·`Map`은 옮기지 않았습니다.
+  소비자 둘이 함께 쓰지 않는 기능입니다.
+- 정수 오류 문구의 종류는 `int` 하나입니다(Go `Int64E`는 `int64`).
 
 ## 빠른 시작 (Quick Start)
 
@@ -679,11 +748,14 @@ webhook/           # durable WebhookHandler, DecodeMessage와 메시지 스키�
 webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
+envutil/           # Rust 크레이트: 환경 스냅샷·로컬 dotenv·비밀 파일(shared-go core/envutil 이식)
 healthprobe/       # Rust 크레이트: 컨테이너 상태 확인 명령(shared-go transport/healthprobe 이식)
+httputil/          # Rust 크레이트: 본문 크기 제한 읽기·상수 시간 비교(shared-go httputil 이식)
 iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
 iris-h3/           # Rust 크레이트: HTTP/3 클라이언트·서버·인증서 재적재(iris-client와 shared-go transport/h3 이식)
 jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
 kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
+retry/             # Rust 크레이트: 지수 대기와 재시도 루프(shared-go backoff·retry 이식)
 sqlitedb/          # Rust 크레이트: SQLite 쓰기 관문·읽기 풀·마이그레이션 원장(shared-go sqlite/sqlitedb 이식)
 workercontract/    # Rust 크레이트: Stack Worker Contract v1 프로필·진단·지표(shared-go workercontract 이식)
 ```

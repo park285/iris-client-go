@@ -1,10 +1,13 @@
 use std::mem::DropGuard;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::{Buf, Bytes};
 use h3::error::{Code, StreamError};
+use http_body::{Body, Frame};
 use quinn::crypto::rustls::{HandshakeData, QuicClientConfig};
 use tokio::task::JoinHandle;
 
@@ -169,12 +172,29 @@ pub struct RecvBody {
 
 impl RecvBody {
     pub async fn next(&mut self) -> Result<Option<Bytes>, Error> {
-        let chunk = self
+        let frame = std::future::poll_fn(|context| Pin::new(&mut *self).poll_frame(context)).await;
+        frame
+            .transpose()
+            .map(|frame| frame.and_then(|frame| frame.into_data().ok()))
+    }
+}
+
+impl Body for RecvBody {
+    type Data = Bytes;
+    type Error = Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Error>>> {
+        self.get_mut()
             .stream
-            .recv_data()
-            .await
-            .map_err(|error| stream_error(&error))?;
-        Ok(chunk.map(|mut data| data.copy_to_bytes(data.remaining())))
+            .poll_recv_data(context)
+            .map(|received| match received {
+                Ok(Some(mut data)) => Some(Ok(Frame::data(data.copy_to_bytes(data.remaining())))),
+                Ok(None) => None,
+                Err(error) => Some(Err(stream_error(&error))),
+            })
     }
 }
 

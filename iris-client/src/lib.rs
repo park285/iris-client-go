@@ -33,8 +33,9 @@ pub use hmac::{
 pub use reply::{
     REPLY_ADMISSION_RETENTION, REPLY_AUTOMATIC_REPLAY_HORIZON,
     REPLY_FAILURE_REASON_ROOM_NOT_JOINED, REPLY_REISSUE_MAX_GENERATIONS,
-    REPLY_REPLAY_HORIZON_MARGIN, ReissueError, ReplyStatusClass, classify_reply_status,
-    reissued_client_request_id, reply_status_room_not_joined,
+    REPLY_REPLAY_HORIZON_MARGIN, ReissueError, ReissueFailure, ReplyStatusClass,
+    classify_reply_status, reissued_client_request_id, reply_status_room_not_joined,
+    send_with_reissue,
 };
 pub use transport::{DialGuard, GuardError, GuardFuture};
 pub use types::{
