@@ -7,6 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust 크레이트 추가:** `iris-client/`에 Go SDK의 클라이언트, webhook v3 수신·검증, webhooksign을 옮긴 Rust 크레이트를 추가했습니다. 소비자는 Git 커밋을 고정해 의존합니다. `make rust`와 `make rust-audit`가 Rust 게이트이며 pre-push 게이트가 둘 다 실행하고, CI는 `make rust`를, security 워크플로는 `make rust-audit`를 실행합니다. 공개 Go API는 바뀌지 않습니다.
 - **의존성 최신화:** `quic-go`를 v0.66.0으로 올리고 CI의 `anchore/sbom-action`을 v0.24.4 커밋, uv를 0.13.10으로 고정했습니다. 공개 Go API는 바뀌지 않습니다.
 - **lint 행렬 정본 동기화:** `race` 설정은 모듈 전체 대신 `race` 제약 파일이 있는 `internal/irishmac`만 검사합니다. 기본 설정은 그대로 모듈 전체를 검사하고, 커버리지도 같습니다.
 - **주석 금지 검사와 formal 게이트 정본 동기화:** ast-grep에 `no-hidden-comments-kotlin` 규칙을 더했습니다. Kotlin 파서가 구문 노드로 만들지 않는 블록 주석과 KDoc(앞에 다른 코드가 있을 때 `enum`·`annotation`·`expect`·`actual`·`external`·`abstract`로 시작하는 선언 바로 앞)도 이제 검사에 걸리며, 여러 줄 문자열 안의 `/*`는 걸리지 않습니다. `scripts/ci/verify-tools.sh formal`은 `verification/tla/<Model>/`의 `<Model>.cfg`만이 아니라 그 폴더의 모든 `.cfg`로 TLC를 실행합니다.

@@ -1,0 +1,633 @@
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bytes::Bytes;
+use http::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
+use http::{HeaderMap, HeaderValue, Method, Uri};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use tokio::time::Instant;
+
+use super::retry::{INITIAL_BACKOFF, MAX_BACKOFF, parse_retry_after, retry_delay, retryable_reply};
+use super::{Inner, PATH_HEALTH, PATH_READY, PATH_REPLY};
+use crate::endpoint::BaseEndpoint;
+use crate::error::{AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError};
+use crate::hmac::{
+    IRIS_BODY_SHA256, IRIS_NONCE, IRIS_SIGNATURE, IRIS_TIMESTAMP, TargetError, Transcript,
+    canonical_request_target, hex,
+};
+use crate::json::{self, ValueScanner, is_space};
+use crate::redact::redact;
+use crate::transport::{Body, Incoming, Outgoing};
+
+pub const TYPED_RESPONSE_MAX_BYTES: usize = 16 << 20;
+pub const STRICT_RESPONSE_MAX_BYTES: usize = 1 << 20;
+const TRAILER_MAX_BYTES: usize = 512;
+const SUCCESS_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+const ERROR_BODY_PARSE_MAX: usize = 64 << 10;
+const ERROR_BODY_MAX: usize = 512;
+const ERROR_CODE_MAX: usize = 128;
+const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
+
+pub struct Prepared {
+    pub method: Method,
+    pub path: String,
+    pub body: Vec<Bytes>,
+    pub body_sha256: String,
+    pub content_type: Option<String>,
+}
+
+pub struct Call<'a> {
+    pub prepared: &'a Prepared,
+    pub op: &'a str,
+    pub path: &'a str,
+    pub url: &'a str,
+    pub idempotent: bool,
+}
+
+pub struct Attempt {
+    pub deadline: Instant,
+    pub refreshed: bool,
+}
+
+pub async fn bounded<T>(
+    deadline: Instant,
+    future: impl Future<Output = Result<T, Error>>,
+) -> Result<T, Error> {
+    tokio::time::timeout_at(deadline, future)
+        .await
+        .unwrap_or_else(|_| Err(Error::sentinel(Sentinel::DeadlineExceeded)))
+}
+
+pub fn retry_after_of(headers: &HeaderMap) -> Duration {
+    headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map_or(Duration::ZERO, |value| {
+            parse_retry_after(value, SystemTime::now())
+        })
+}
+
+fn too_large(limit: usize) -> Error {
+    let sentinel = Error::sentinel(Sentinel::ResponseTooLarge);
+    Error::wrap(format!("{sentinel} (limit {limit} bytes)"), vec![sentinel])
+}
+
+fn origin(scheme: &str, authority: &str) -> String {
+    format!("{scheme}://{authority}")
+}
+
+pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Error> {
+    if !REDIRECT_STATUSES.contains(&incoming.status) {
+        return None;
+    }
+    let location = incoming.headers.get(LOCATION)?.to_str().ok()?;
+    if location.is_empty() {
+        return None;
+    }
+    let from = origin(base.scheme(), base.host());
+    let to = location
+        .parse::<Uri>()
+        .ok()
+        .and_then(|uri| Some(origin(uri.scheme_str()?, uri.authority()?.as_str())))
+        .unwrap_or_else(|| from.clone());
+    Some(Error::message(format!(
+        "iris: refusing redirect of signed request from {from:?} to {to:?}"
+    )))
+}
+
+fn target_error(error: TargetError) -> Error {
+    let cause = match error {
+        TargetError::DuplicateQueryKey => Error::sentinel(Sentinel::DuplicateQueryKey),
+        TargetError::MalformedQuery => Error::message(error.to_string()),
+    };
+    let message = format!("sign iris request: sign request: canonical target: {cause}");
+    Error::wrap(message, vec![cause])
+}
+
+fn nonce(epoch: &str) -> Result<String, Error> {
+    let mut random = [0_u8; 32];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| Error::message("iris: secure random source failed"))?;
+    Ok(format!("{epoch}.{}", hex(&random)))
+}
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis())
+}
+
+fn header(value: &str) -> Result<HeaderValue, Error> {
+    HeaderValue::from_str(value)
+        .map_err(|error| Error::message(format!("build iris request: {error}")))
+}
+
+impl Inner {
+    pub(crate) fn check_probe_route(&self, method: &Method, path: &str) -> Result<(), Error> {
+        let probe = *method == Method::GET && (path == PATH_HEALTH || path == PATH_READY);
+        if !self.http1_probe_only || probe {
+            return Ok(());
+        }
+        let message = format!("{method} {path}: {}", Sentinel::Http1ProbeOnly.text());
+        Err(Error::not_sent(
+            &message,
+            vec![Error::sentinel(Sentinel::Http1ProbeOnly)],
+        ))
+    }
+
+    pub(crate) async fn sign(
+        &self,
+        prepared: &Prepared,
+        deadline: Instant,
+    ) -> Result<Outgoing, Error> {
+        self.check_probe_route(&prepared.method, &prepared.path)?;
+        let epoch = self.auth_epoch(deadline).await?;
+        let target = canonical_request_target(&prepared.path).map_err(target_error)?;
+        let timestamp = now_millis().to_string();
+        let nonce = nonce(&epoch)?;
+        let signature = self.signer.sign(
+            &Transcript {
+                method: prepared.method.as_str(),
+                target: &target,
+                timestamp: &timestamp,
+                nonce: &nonce,
+                body_sha256: &prepared.body_sha256,
+            }
+            .canonical(),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(IRIS_TIMESTAMP, header(&timestamp)?);
+        headers.insert(IRIS_NONCE, header(&nonce)?);
+        headers.insert(IRIS_SIGNATURE, header(&signature)?);
+        headers.insert(IRIS_BODY_SHA256, header(&prepared.body_sha256)?);
+        if let Some(content_type) = &prepared.content_type {
+            headers.insert(CONTENT_TYPE, header(content_type)?);
+        }
+        Ok(Outgoing {
+            method: prepared.method.clone(),
+            target: prepared.path.clone(),
+            headers,
+            body: prepared.body.clone(),
+        })
+    }
+
+    async fn dispatch(
+        &self,
+        outgoing: &Outgoing,
+        call: &Call<'_>,
+        deadline: Instant,
+    ) -> Result<Incoming, Error> {
+        let failure = |cause| {
+            Error::transport(TransportError {
+                op: call.op.to_owned(),
+                url: call.url.to_owned(),
+                idempotent: call.idempotent,
+                cause: Some(cause),
+            })
+        };
+        let incoming = bounded(deadline, self.transport.send(&self.base, outgoing))
+            .await
+            .map_err(failure)?;
+        match redirect_refusal(&self.base, &incoming) {
+            Some(refusal) => Err(failure(refusal)),
+            None => Ok(incoming),
+        }
+    }
+
+    pub(crate) async fn execute(
+        &self,
+        mut outgoing: Outgoing,
+        call: &Call<'_>,
+        attempt: &mut Attempt,
+    ) -> Result<Incoming, Error> {
+        loop {
+            let incoming = self.dispatch(&outgoing, call, attempt.deadline).await?;
+            if (200..300).contains(&incoming.status) {
+                return Ok(incoming);
+            }
+            let failure = read_error_response(call.path, incoming, attempt.deadline).await;
+            let nonce = outgoing
+                .headers
+                .get(IRIS_NONCE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+            if !self.should_refresh(nonce, &failure, &mut attempt.refreshed) {
+                return Err(response_failure(call, failure));
+            }
+            outgoing = self
+                .sign(call.prepared, attempt.deadline)
+                .await
+                .map_err(Error::stop)?;
+        }
+    }
+
+    pub(crate) async fn decode_typed<T: DeserializeOwned>(
+        &self,
+        incoming: Incoming,
+        call: &Call<'_>,
+        deadline: Instant,
+    ) -> Result<T, Error> {
+        let mut body = incoming.body;
+        let read = read_first_value(&mut body, deadline).await;
+        let value = decode_first_value(&read).map_err(|error| decode_failure(call, error))?;
+        let drain_deadline = deadline.min(Instant::now() + SUCCESS_DRAIN_TIMEOUT.min(self.timeout));
+        let trailer = Trailer {
+            seen: read.buffer.len() - read.end.unwrap_or(read.buffer.len()),
+            total: read.buffer.len(),
+        };
+        trailer
+            .check(&read.buffer[read.buffer.len() - trailer.seen..])
+            .map_err(|error| trailer_failure(call, error))?;
+        drain(&mut body, trailer, drain_deadline, deadline)
+            .await
+            .map_err(|error| trailer_failure(call, error))?;
+        Ok(value)
+    }
+
+    pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        let deadline = Instant::now() + self.timeout;
+        let prepared = Prepared {
+            method: Method::GET,
+            path: path.to_owned(),
+            body: Vec::new(),
+            body_sha256: crate::hmac::EMPTY_BODY_SHA256_HEX.to_owned(),
+            content_type: None,
+        };
+        let outgoing = self
+            .sign(&prepared, deadline)
+            .await
+            .map_err(|error| error.context(&format!("get {path}")))?;
+        let url = crate::error::redacted_url(&format!("{}{path}", self.base.as_str()));
+        let call = Call {
+            prepared: &prepared,
+            op: "get",
+            path,
+            url: &url,
+            idempotent: true,
+        };
+        let mut attempt = Attempt {
+            deadline,
+            refreshed: false,
+        };
+        let incoming = self.execute(outgoing, &call, &mut attempt).await?;
+        self.decode_typed(incoming, &call, deadline).await
+    }
+
+    pub(crate) async fn post_reply<T: DeserializeOwned>(
+        &self,
+        prepared: &Prepared,
+        has_key: bool,
+    ) -> Result<T, Error> {
+        let max_attempts = if self.reply_retry_max > 0 && prepared.path == PATH_REPLY {
+            self.reply_retry_max
+        } else {
+            1
+        };
+        let mut retry = RetryState {
+            backoff: INITIAL_BACKOFF,
+            unknown: None,
+            refreshed: false,
+            attempt: 1,
+        };
+        loop {
+            let error = match self
+                .post_attempt(prepared, has_key, &mut retry.refreshed)
+                .await
+            {
+                Ok(value) => return Ok(value),
+                Err(Failure::Build(error)) => return Err(retry.finish(error, prepared, has_key)),
+                Err(Failure::Send(error)) => error,
+            };
+            if error.is(Sentinel::Transport) {
+                retry.unknown = Some(error.clone());
+            }
+            if !retryable_reply(&error, has_key) || retry.attempt >= max_attempts {
+                return Err(retry.finish(error, prepared, has_key));
+            }
+            self.wait(&error, &mut retry).await;
+        }
+    }
+
+    async fn wait(&self, error: &Error, retry: &mut RetryState) {
+        let (delay, retry_after) = retry_delay(error, retry.backoff);
+        self.metrics.observe_reply_retry(retry.attempt, delay);
+        if retry_after {
+            self.metrics.observe_reply_retry_after(delay);
+        }
+        tokio::time::sleep(delay).await;
+        retry.backoff = (retry.backoff * 2).min(MAX_BACKOFF);
+        retry.attempt += 1;
+    }
+
+    async fn post_attempt<T: DeserializeOwned>(
+        &self,
+        prepared: &Prepared,
+        has_key: bool,
+        refreshed: &mut bool,
+    ) -> Result<T, Failure> {
+        let deadline = Instant::now() + self.timeout;
+        let outgoing = self
+            .sign(prepared, deadline)
+            .await
+            .map_err(|error| Failure::Build(error.context(&format!("post {}", prepared.path))))?;
+        let call = Call {
+            prepared,
+            op: "post",
+            path: &prepared.path,
+            url: &prepared.path,
+            idempotent: has_key,
+        };
+        let mut attempt = Attempt {
+            deadline,
+            refreshed: *refreshed,
+        };
+        let result = self.execute(outgoing, &call, &mut attempt).await;
+        *refreshed = attempt.refreshed;
+        let incoming = result.map_err(Failure::Send)?;
+        self.decode_typed(incoming, &call, deadline)
+            .await
+            .map_err(Failure::Send)
+    }
+
+    pub(crate) async fn post_strict<T: DeserializeOwned>(
+        &self,
+        prepared: &Prepared,
+    ) -> Result<T, Error> {
+        let deadline = Instant::now() + self.timeout;
+        let path = prepared.path.as_str();
+        let outgoing = self
+            .sign(prepared, deadline)
+            .await
+            .map_err(|error| error.context(&format!("post {path}")))?;
+        let call = Call {
+            prepared,
+            op: "post",
+            path,
+            url: path,
+            idempotent: true,
+        };
+        let mut attempt = Attempt {
+            deadline,
+            refreshed: false,
+        };
+        let mut incoming = self.execute(outgoing, &call, &mut attempt).await?;
+        let context = format!("decode {path} response");
+        let payload = read_strict(&mut incoming.body, deadline)
+            .await
+            .map_err(|error| error.context(&context))?;
+        json::decode(&payload).map_err(|error| Error::message(format!("{context}: {error}")))
+    }
+}
+
+enum Failure {
+    Build(Error),
+    Send(Error),
+}
+
+struct RetryState {
+    backoff: Duration,
+    unknown: Option<Error>,
+    refreshed: bool,
+    attempt: u32,
+}
+
+impl RetryState {
+    fn finish(self, last: Error, prepared: &Prepared, idempotent: bool) -> Error {
+        let Some(unknown) = self.unknown else {
+            return last;
+        };
+        if last.is(Sentinel::Transport) || last.client_request_id_conflict_code().is_some() {
+            return last;
+        }
+        let message = format!("{unknown} (final attempt: {last})");
+        Error::transport(TransportError {
+            op: "retry outcome unknown".to_owned(),
+            url: prepared.path.clone(),
+            idempotent,
+            cause: Some(Error::wrap(message, vec![unknown])),
+        })
+    }
+}
+
+fn response_failure(call: &Call<'_>, failure: HttpError) -> Error {
+    let error = Error::http(failure).context(&format!("{} {}", call.op, call.path));
+    if error.is(Sentinel::NotSent) {
+        return error.stop();
+    }
+    error
+}
+
+fn decode_failure(call: &Call<'_>, error: Error) -> Error {
+    let error = error.context(&format!("decode {} response", call.path));
+    if call.op != "post" {
+        return error;
+    }
+    Error::transport(TransportError {
+        op: call.op.to_owned(),
+        url: call.path.to_owned(),
+        idempotent: call.idempotent,
+        cause: Some(error),
+    })
+}
+
+fn trailer_failure(call: &Call<'_>, error: Error) -> Error {
+    Error::transport(TransportError {
+        op: call.op.to_owned(),
+        url: call.path.to_owned(),
+        idempotent: call.idempotent,
+        cause: Some(error.context("decode response trailer")),
+    })
+}
+
+struct FirstValue {
+    buffer: Vec<u8>,
+    end: Option<usize>,
+    failure: Option<Error>,
+}
+
+async fn read_first_value(body: &mut Body, deadline: Instant) -> FirstValue {
+    let mut scanner = ValueScanner::default();
+    let mut buffer = Vec::new();
+    loop {
+        if let Some(end) = scanner.feed(&buffer) {
+            return FirstValue {
+                buffer,
+                end: Some(end),
+                failure: None,
+            };
+        }
+        if buffer.len() > TYPED_RESPONSE_MAX_BYTES {
+            return FirstValue {
+                buffer,
+                end: None,
+                failure: None,
+            };
+        }
+        match bounded(deadline, body.next()).await {
+            Ok(Some(chunk)) => buffer.extend_from_slice(&chunk),
+            Ok(None) => {
+                return FirstValue {
+                    buffer,
+                    end: None,
+                    failure: None,
+                };
+            }
+            Err(error) => {
+                return FirstValue {
+                    buffer,
+                    end: None,
+                    failure: Some(error),
+                };
+            }
+        }
+    }
+}
+
+fn decode_first_value<T: DeserializeOwned>(read: &FirstValue) -> Result<T, Error> {
+    let oversized = read.buffer.len() > TYPED_RESPONSE_MAX_BYTES;
+    let decoded = match (&read.failure, read.end) {
+        (Some(error), _) => Err(error.clone()),
+        (None, Some(end)) if !oversized => {
+            json::decode(&read.buffer[..end]).map_err(|error| Error::message(error.to_string()))
+        }
+        (None, _) => json::decode(&read.buffer).map_err(|error| Error::message(error.to_string())),
+    };
+    match (decoded, oversized) {
+        (Ok(value), false) => Ok(value),
+        (Ok(_), true) => Err(too_large(TYPED_RESPONSE_MAX_BYTES)),
+        (Err(error), false) => Err(error),
+        (Err(error), true) => {
+            let limit = too_large(TYPED_RESPONSE_MAX_BYTES);
+            Err(Error::wrap(format!("{error}\n{limit}"), vec![error, limit]))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Trailer {
+    seen: usize,
+    total: usize,
+}
+
+impl Trailer {
+    fn check(self, latest: &[u8]) -> Result<(), Error> {
+        if self.seen > TRAILER_MAX_BYTES {
+            return Err(too_large(TRAILER_MAX_BYTES));
+        }
+        if self.total > TYPED_RESPONSE_MAX_BYTES {
+            return Err(too_large(TYPED_RESPONSE_MAX_BYTES));
+        }
+        if !latest.iter().all(|byte| is_space(*byte)) {
+            return Err(Error::sentinel(Sentinel::UnexpectedResponseBytes));
+        }
+        Ok(())
+    }
+}
+
+async fn drain(
+    body: &mut Body,
+    mut trailer: Trailer,
+    drain_deadline: Instant,
+    deadline: Instant,
+) -> Result<(), Error> {
+    loop {
+        let chunk = match tokio::time::timeout_at(drain_deadline, body.next()).await {
+            Ok(Ok(Some(chunk))) => chunk,
+            Ok(Ok(None)) => return Ok(()),
+            Ok(Err(error)) => return Err(error.context("read response trailer")),
+            Err(_) if drain_deadline >= deadline => {
+                let cause = Error::sentinel(Sentinel::DeadlineExceeded);
+                return Err(cause.context("drain response trailer"));
+            }
+            Err(_) => return Err(Error::sentinel(Sentinel::ResponseDrainTimeout)),
+        };
+        trailer.seen += chunk.len();
+        trailer.total += chunk.len();
+        trailer.check(&chunk)?;
+    }
+}
+
+async fn read_strict(body: &mut Body, deadline: Instant) -> Result<Bytes, Error> {
+    let mut payload = Vec::new();
+    while payload.len() <= STRICT_RESPONSE_MAX_BYTES {
+        match bounded(deadline, body.next()).await {
+            Ok(Some(chunk)) => payload.extend_from_slice(&chunk),
+            Ok(None) => return Ok(Bytes::from(payload)),
+            Err(error) => return Err(error.context("read body")),
+        }
+    }
+    Err(too_large(STRICT_RESPONSE_MAX_BYTES))
+}
+
+#[derive(Deserialize)]
+struct CodeDocument {
+    #[serde(default, deserialize_with = "json::nullable")]
+    code: String,
+}
+
+pub fn parse_http_error_code(payload: &[u8]) -> String {
+    let Ok(document) = json::decode::<CodeDocument>(payload) else {
+        return String::new();
+    };
+    let code = document.code.trim();
+    if code == AUTH_EPOCH_MISMATCH_CODE && code != document.code {
+        return String::new();
+    }
+    let valid = !code.is_empty()
+        && code.len() <= ERROR_CODE_MAX
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
+    if valid {
+        code.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+pub fn truncate_error_body(payload: &[u8]) -> String {
+    let cut = &payload[..payload.len().min(ERROR_BODY_MAX)];
+    redact(&String::from_utf8_lossy(cut)).trim().to_owned()
+}
+
+pub async fn read_error_body(body: &mut Body, deadline: Instant) -> (Vec<u8>, bool) {
+    let mut payload = Vec::new();
+    while payload.len() <= ERROR_BODY_PARSE_MAX {
+        match bounded(deadline, body.next()).await {
+            Ok(Some(chunk)) => payload.extend_from_slice(&chunk),
+            Ok(None) => return (payload, true),
+            Err(_) => {
+                payload.truncate(ERROR_BODY_PARSE_MAX + 1);
+                return (payload, false);
+            }
+        }
+    }
+    payload.truncate(ERROR_BODY_PARSE_MAX + 1);
+    (payload, false)
+}
+
+pub async fn read_error_response(
+    path: &str,
+    mut incoming: Incoming,
+    deadline: Instant,
+) -> HttpError {
+    let retry_after = retry_after_of(&incoming.headers);
+    let (payload, complete) = read_error_body(&mut incoming.body, deadline).await;
+    HttpError {
+        status: incoming.status,
+        url: path.to_owned(),
+        retry_after,
+        body: truncate_error_body(&payload),
+        code: if complete {
+            parse_http_error_code(&payload)
+        } else {
+            String::new()
+        },
+    }
+}

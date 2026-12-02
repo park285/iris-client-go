@@ -102,6 +102,41 @@ Git 체크아웃에서 `make lint build`를 실행하면 CI와 같은 린트와 
 위반은 먼저 코드로 고치고, 진짜 오탐인 경우에만 해당 줄의 `//nolint`·`#nosec` 주석에 사유를 적어
 억제합니다.
 
+## Rust 크레이트 (iris-client)
+
+`iris-client/`는 같은 계약을 Rust로 옮긴 크레이트입니다. 저장소 루트가 Cargo 작업공간이며,
+툴체인과 MSRV는 Iris와 같은 Rust 1.100.1(edition 2024)입니다. crates.io에는 게시하지 않으므로
+소비자는 Git 커밋을 고정해 의존합니다.
+
+```toml
+[dependencies]
+iris-client = { git = "https://github.com/park285/iris-client-go.git", rev = "<커밋 SHA>" }
+```
+
+| Go | Rust |
+|---|---|
+| `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `reply_retry`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard`, `transport_metrics` |
+| `iris.NewH3DialGuardForBaseURL` | `iris_client::BaseUrlDialGuard::new` |
+| `webhook.NewDurableHandler`, `webhook.DecodeMessage`, `webhook.MessageContext` | `iris_client::webhook::Handler::builder`, `decode_message`, `MessageContext` |
+| `webhooksign.SignRequest` | `iris_client::webhooksign::sign_request` |
+
+전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 ring 하나입니다. HTTP/1은 loopback `GET /health`·`/ready`
+probe 전용입니다. 인증 epoch 발견과 갱신, 429 재시도, client request ID 충돌과 재발급, 16 MiB 응답 한도,
+webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
+
+Go SDK와 다른 점은 다음과 같습니다.
+
+- 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
+- `ReplyFile`은 메모리의 `Bytes`를 보냅니다.
+- 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
+- webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
+- `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
+
+`make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
+실행합니다. `make rust-audit`는 `cargo audit`와 `deny.toml` 기준의 `cargo deny`를 경고까지 실패로 돌립니다.
+두 대상은 pre-push 게이트(`scripts/ci/pre-push-gate.sh`)에 포함됩니다. CI는 `make rust`를, security 워크플로는 `make rust-audit`를
+실행합니다. 태그 release 게이트(`scripts/ci/release-gate.sh`)는 Go 모듈만 검사합니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -482,6 +517,7 @@ webhook/           # durable WebhookHandler, DecodeMessage와 메시지 스키�
 webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
+iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
 ```
 
 ---
