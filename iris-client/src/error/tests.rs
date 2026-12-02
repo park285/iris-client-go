@@ -1,0 +1,183 @@
+use std::time::Duration;
+
+use super::{
+    Error, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
+    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
+    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, HttpError, Sentinel, TransportError,
+};
+
+fn http(status: u16, code: &str) -> Error {
+    Error::http(HttpError {
+        status,
+        url: "/reply".to_owned(),
+        retry_after: Duration::ZERO,
+        body: String::new(),
+        code: code.to_owned(),
+    })
+}
+
+fn transport(idempotent: bool, cause: Option<Error>) -> Error {
+    Error::transport(TransportError {
+        op: "post".to_owned(),
+        url: "/reply".to_owned(),
+        idempotent,
+        cause,
+    })
+}
+
+#[test]
+fn http_status_classification_matches_go_sentinels() {
+    let retryable = http(503, "").context("send");
+    assert!(retryable.is_retryable() && !retryable.is_permanent());
+    assert_eq!(retryable.http_error().map(|error| error.status), Some(503));
+    let permanent = http(400, "");
+    assert!(permanent.is_permanent() && !permanent.is_retryable());
+    assert!(http(401, "").is_auth_failed());
+    assert!(http(403, "").is_auth_failed());
+    let limited = http(429, "");
+    assert!(limited.is_rate_limited() && limited.is_retryable() && !limited.is_permanent());
+}
+
+#[test]
+fn epoch_mismatch_is_retryable_and_not_sent() {
+    let mismatch = http(401, "AUTH_EPOCH_MISMATCH");
+    assert!(mismatch.is_retryable() && mismatch.is_not_sent());
+    assert!(!mismatch.is_auth_failed() && !mismatch.is_permanent());
+}
+
+#[test]
+fn transport_classification_follows_idempotency_and_causes() {
+    let cases = [
+        (transport(false, None), true, false, false),
+        (transport(true, None), true, false, true),
+        (
+            transport(false, Some(Error::sentinel(Sentinel::NotSent))),
+            false,
+            true,
+            true,
+        ),
+        (
+            transport(
+                true,
+                Some(Error::wrap(
+                    "denied",
+                    vec![
+                        Error::sentinel(Sentinel::NotSent),
+                        Error::sentinel(Sentinel::H3EgressDenied),
+                    ],
+                )),
+            ),
+            false,
+            true,
+            false,
+        ),
+        (
+            transport(true, Some(Error::sentinel(Sentinel::ResponseTooLarge))),
+            true,
+            false,
+            false,
+        ),
+    ];
+    for (error, is_transport, is_not_sent, is_retryable) in cases {
+        assert_eq!(error.is_transport(), is_transport, "{error}");
+        assert_eq!(error.is_not_sent(), is_not_sent, "{error}");
+        assert_eq!(error.is_retryable(), is_retryable, "{error}");
+    }
+}
+
+#[test]
+fn identity_mismatch_is_permanent_and_not_retryable() {
+    let error = transport(
+        true,
+        Some(Error::sentinel(Sentinel::ReplyStatusIdentityMismatch)),
+    );
+    assert!(error.is_permanent() && !error.is_retryable() && error.is_transport());
+}
+
+#[test]
+fn transport_error_display_redacts_url_secrets() {
+    let error = Error::transport(TransportError {
+        op: "post".to_owned(),
+        url: "https://user:secret@iris.test/reply?token=abc123&room=42#frag".to_owned(),
+        idempotent: false,
+        cause: None,
+    });
+    let text = error.to_string();
+    for leaked in ["user", "secret", "abc123", "token", "room=42", "frag"] {
+        assert!(!text.contains(leaked), "{text}");
+    }
+    assert!(text.contains("https://iris.test/reply"), "{text}");
+}
+
+#[test]
+fn http_error_display_redacts_body_tokens() {
+    let mut error = HttpError {
+        status: 500,
+        url: "/reply".to_owned(),
+        retry_after: Duration::ZERO,
+        body: "error context Bearer abcdef1234567890 trailing".to_owned(),
+        code: String::new(),
+    };
+    assert!(!error.to_string().contains("abcdef1234567890"));
+    error.body = "X-Iris-Secret: abcdef1234567890".to_owned();
+    assert!(!error.to_string().contains("abcdef1234567890"));
+    assert!(!format!("{error:?}").contains("abcdef1234567890"));
+}
+
+#[test]
+fn client_request_id_conflict_predicates() {
+    let cases = [
+        (
+            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED).context("publish reply"),
+            true,
+            true,
+        ),
+        (
+            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH),
+            false,
+            true,
+        ),
+        (
+            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN),
+            false,
+            true,
+        ),
+        (
+            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS),
+            false,
+            true,
+        ),
+        (http(409, ""), false, false),
+        (http(409, "SOMETHING_ELSE"), false, false),
+        (
+            http(400, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED),
+            false,
+            false,
+        ),
+        (
+            http(500, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED),
+            false,
+            false,
+        ),
+        (Error::message("network unavailable"), false, false),
+    ];
+    for (error, pre_handoff, unrecoverable) in cases {
+        assert_eq!(
+            error.is_pre_handoff_client_request_id_conflict(),
+            pre_handoff,
+            "{error}"
+        );
+        assert_eq!(
+            error.is_unrecoverable_client_request_id_conflict(),
+            unrecoverable,
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn stop_marks_retry_boundary_without_changing_classification() {
+    let error = http(429, "").stop().context("post /reply");
+    assert!(error.stops_retry() && error.is_rate_limited());
+    assert!(!http(429, "").stops_retry());
+}

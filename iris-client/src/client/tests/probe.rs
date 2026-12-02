@@ -1,0 +1,192 @@
+use std::future::ready;
+use std::io::Write;
+
+use http::Method;
+
+use super::support::{Reply, TOKEN, serve, serve_protected, success_for};
+use crate::client::{Client, SendOptions, TransportKind};
+use crate::error::Sentinel;
+
+#[tokio::test]
+async fn http1_transport_allows_only_loopback_probes() {
+    let server = serve(|_| ready(Reply::text(200, "ready"))).await;
+    let client = Client::builder()
+        .base_url(server.url())
+        .bot_token(TOKEN)
+        .transport(TransportKind::Http1)
+        .build()
+        .expect("probe client");
+    client.ping().await.expect("probe");
+    let reply = client
+        .send_message("room-a", "hello", &SendOptions::default())
+        .await
+        .expect_err("probe only");
+    assert!(reply.is_not_sent() && !reply.is_transport(), "{reply}");
+    assert!(
+        reply.is(Sentinel::Http1ProbeOnly) && !reply.is_retryable(),
+        "{reply}"
+    );
+    let rooms = client.get_rooms().await.expect_err("probe only");
+    assert!(rooms.is_not_sent() && !rooms.is_transport(), "{rooms}");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, Method::GET);
+    assert_eq!(requests[0].target, "/ready");
+    assert!(!requests[0].has_signing_headers());
+}
+
+#[tokio::test]
+async fn builder_rejects_missing_values_and_bad_configuration() {
+    let cases = [
+        (
+            Client::builder().bot_token("token"),
+            "iris: base URL is required",
+        ),
+        (
+            Client::builder()
+                .base_url("https://iris.test")
+                .bot_token("  "),
+            "iris: bot token is required",
+        ),
+        (
+            Client::builder()
+                .base_url("https://user:secret@host.invalid")
+                .bot_token("token"),
+            "iris: invalid base endpoint",
+        ),
+        (
+            Client::builder()
+                .base_url("https://iris.test")
+                .bot_token("token"),
+            "H3 CA cert file is required",
+        ),
+        (
+            Client::builder()
+                .base_url("https://iris.test")
+                .bot_token("token")
+                .h3_ca_cert_file("/nonexistent/ca.pem"),
+            "read H3 CA cert file",
+        ),
+        (
+            Client::builder()
+                .base_url("http://127.0.0.1:9")
+                .bot_token("token"),
+            "h3 transport requires https base URL",
+        ),
+        (
+            Client::builder()
+                .base_url("http://example.com")
+                .bot_token("token")
+                .transport(TransportKind::Http1),
+            "loopback",
+        ),
+    ];
+    for (builder, expected) in cases {
+        let error = builder.build().expect_err(expected);
+        let message = error.to_string();
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn builder_reports_missing_and_empty_ca_files_as_sentinels() {
+    let missing = Client::builder()
+        .base_url("https://iris.test")
+        .bot_token("token")
+        .build()
+        .expect_err("missing CA");
+    assert!(missing.is(Sentinel::MissingH3CaCertFile), "{missing}");
+    let mut empty = tempfile::NamedTempFile::new().expect("temp file");
+    empty.write_all(b"").expect("write");
+    let path = empty.path().to_str().expect("utf-8 path").to_owned();
+    let error = Client::builder()
+        .base_url("https://iris.test")
+        .bot_token("token")
+        .h3_ca_cert_file(&path)
+        .build()
+        .expect_err("empty CA");
+    assert!(error.is(Sentinel::EmptyH3CaCertFile), "{error}");
+}
+
+#[test]
+fn transport_names_parse_case_insensitively() {
+    assert_eq!(TransportKind::parse(" H3 ").expect("h3"), TransportKind::H3);
+    assert_eq!(TransportKind::parse("h3").expect("h3"), TransportKind::H3);
+    assert_eq!(
+        TransportKind::parse("  HTTP1 ").expect("http1"),
+        TransportKind::Http1
+    );
+    for value in ["", "http3", "http/3", "quic", "http", "http/1.1"] {
+        let error = TransportKind::parse(value).expect_err(value);
+        assert!(
+            error.to_string().contains("iris: unsupported transport"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        (TransportKind::H3.as_str(), TransportKind::Http1.as_str()),
+        ("h3", "http1")
+    );
+}
+
+#[tokio::test]
+async fn builder_trims_base_url_and_token() {
+    let server = serve_protected(|turn| ready(success_for(&turn.request))).await;
+    let client = server
+        .builder()
+        .base_url(format!(" {}/ ", server.url()))
+        .bot_token(format!(" {TOKEN} "))
+        .build()
+        .expect("client");
+    assert_eq!(client.base_url(), server.url());
+    client.get_rooms().await.expect("rooms");
+    let protected = server.protected();
+    assert!(protected[0].signed(), "{:?}", protected[0]);
+}
+
+#[tokio::test]
+async fn ping_sends_one_unsigned_ready_probe() {
+    let server = serve(|_| ready(Reply::text(200, "ok"))).await;
+    server.client().ping().await.expect("ready");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        (requests[0].method.as_str(), requests[0].target.as_str()),
+        ("GET", "/ready")
+    );
+    assert!(!requests[0].has_signing_headers());
+}
+
+#[tokio::test]
+async fn ping_status_errors_are_not_retried() {
+    for (status, permanent, retryable) in [
+        (404_u16, true, false),
+        (401, true, false),
+        (503, false, true),
+    ] {
+        let server = serve(move |_| ready(Reply::text(status, "status"))).await;
+        let error = server.client().ping().await.expect_err("status");
+        assert_eq!(
+            error.http_error().map(|failure| failure.status),
+            Some(status)
+        );
+        assert_eq!(
+            (error.is_permanent(), error.is_retryable()),
+            (permanent, retryable),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn ping_transport_failure_is_a_transport_error() {
+    let server = serve(|_| ready(Reply::Abort)).await;
+    let error = server.client().ping().await.expect_err("aborted");
+    assert!(error.is_transport() && error.is_retryable(), "{error}");
+    let transport = error.transport_error().expect("transport error");
+    assert_eq!(transport.op, "ping");
+    assert_eq!(transport.url, format!("{}/ready", server.url()));
+    assert_eq!(server.requests().len(), 1);
+}
