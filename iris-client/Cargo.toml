@@ -24,6 +24,7 @@ http-body-util = { workspace = true }
 httpdate = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
+jsonv = { workspace = true }
 quinn = { workspace = true }
 ring = { workspace = true }
 rustls = { workspace = true }

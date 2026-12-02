@@ -34,6 +34,42 @@ fn decode_zero_fills_null_members_and_elements() {
 }
 
 #[test]
+fn decode_matches_go_jsontext_verdicts() {
+    let accepted: [&[u8]; 5] = [
+        br#"{"name":"a"}  "#,
+        br#"{"other":1e400}"#,
+        br#"{"Name":"x"}"#,
+        br#"{"name":"a","items":[1,2]}"#,
+        br#"{"name":"a\u0000"}"#,
+    ];
+    let rejected: [&[u8]; 9] = [
+        br#"{"name":"a","name":"b"}"#,
+        br#"{"name":"a"} x"#,
+        br#"{"name":"\ud800"}"#,
+        b"{\"name\":\"\xff\"}",
+        "\u{feff}{\"name\":\"a\"}".as_bytes(),
+        br#"{"other":{"x":1,"x":2}}"#,
+        b"{\"name\":\"a\tb\"}",
+        br#"{"items":[1.5]}"#,
+        br#"{"other":-01}"#,
+    ];
+    for input in accepted {
+        assert!(
+            decode::<Sample>(input).is_ok(),
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
+    for input in rejected {
+        assert!(
+            decode::<Sample>(input).is_err(),
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
+}
+
+#[test]
 fn decode_is_case_sensitive_and_ignores_unknown_members() {
     let sample: Sample = decode(br#"{"Name":"x","other":true}"#).expect("decode");
     assert_eq!(sample, Sample::default());

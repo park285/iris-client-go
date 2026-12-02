@@ -167,6 +167,12 @@ iris-client와 같은 작업공간·툴체인을 쓰며, 소비자는 같은 방
 - 목록 항목 안 펜스 코드 블록의 공백만 있는 줄
 - 닫기가 막힌 `_`(`.`·`(` 다음 영숫자 앞)가 여는 구분자로 쓰이는 입력
 
+## Rust 크레이트 (jsonv)
+
+`jsonv/`는 Go `encoding/json/jsontext`와 같은 판정으로 JSON을 읽고 쓰는 값 모델입니다. 중복 이름, 잘못된 UTF-8,
+외톨이 서로게이트, 제어 문자, 뒤따르는 값, 128단계를 넘는 중첩을 거부하고, 객체 멤버 순서와 숫자 표기를 보존합니다.
+iris-console gateway에서 옮겼고, `iris-client`는 serde로 디코딩하기 전에 이 파서로 본문을 검증합니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -548,6 +554,7 @@ webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
 iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
+jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
 kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
 ```
 

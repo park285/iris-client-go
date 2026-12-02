@@ -429,6 +429,7 @@ dependencies = [
  "httpdate",
  "hyper",
  "hyper-util",
+ "jsonv",
  "quinn",
  "rcgen",
  "ring",
@@ -458,6 +459,10 @@ dependencies = [
  "futures-util",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "jsonv"
+version = "0.1.0"
 
 [[package]]
 name = "kakaoformat"
