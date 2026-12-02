@@ -268,6 +268,10 @@ Go 구현과 다른 점은 다음과 같습니다. 같은 인자·환경 21가�
 
 `ProfileFileChecker::run`과 `QueueSampler::run`은 끝나지 않는 반복이므로 호출자가 작업으로 띄우고 종료할 때 멈춥니다.
 
+`load_profile_from(identity, lookup)`은 `STACK_WORKER_PROFILE_FILE`·`STACK_WORKER_PROFILE_SOURCE_FILE`을 프로세스 환경 대신 호출자가 준
+조회 함수(`ProfileLookup`)로 읽습니다. 프로세스 환경을 바꾸지 않는 `envutil::Env` 스냅샷에서 dotenv로 정한 경로를 쓸 때 사용하며,
+Go `LoadProfileFromEnv`가 dotenv 적재 뒤 환경을 읽는 순서와 같은 결과를 냅니다. 판정은 `load_profile_from_env`와 같습니다.
+
 Go와 같은 점은 다음과 같습니다. 고정 자료 19건과 변형 73건, 모두 92건을 Go와 Rust에 함께 넣어 아래 한 건 말고는 적재 판정과
 해시가 같음을 확인했습니다. 같은 등록 상태에서 진단 봉투가 같고 Prometheus 출력 171줄이 숫자 값까지 같았으며, 프로필 파일 감시의
 오류 코드도 없는 파일·심볼릭 링크·디렉터리·FIFO·`/dev/null`·권한 없는 파일·정규 파일 아래 경로·빈 파일·BOM·크기 초과 등 14가지 경로에서 같았습니다.

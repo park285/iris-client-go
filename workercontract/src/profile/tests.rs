@@ -7,7 +7,7 @@ use std::time::Duration;
 use rustix::fs::{CWD, FileType, Mode, mknodat};
 use tempfile::TempDir;
 
-use super::{PROFILE_FILE_ENV, PROFILE_SOURCE_FILE_ENV, load_from};
+use super::{PROFILE_FILE_ENV, PROFILE_SOURCE_FILE_ENV, load_profile_from};
 use crate::tests::{
     CHATBOT, VALID_HASH, load_workers, valid_profile_path, valid_profile_text, worker, write_file,
 };
@@ -188,7 +188,7 @@ fn lookup(file: Option<&str>, source: Option<&str>) -> impl Fn(&str) -> Option<O
 #[test]
 fn environment_paths_must_be_present_and_unpadded() {
     let path = valid_profile_path().to_string_lossy().into_owned();
-    assert!(load_from(CHATBOT, &lookup(Some(&path), None)).is_ok());
+    assert!(load_profile_from(CHATBOT, &lookup(Some(&path), None)).is_ok());
     for file in [
         None,
         Some(String::new()),
@@ -196,7 +196,7 @@ fn environment_paths_must_be_present_and_unpadded() {
         Some(format!("{path}\n")),
     ] {
         assert!(
-            load_from(CHATBOT, &lookup(file.as_deref(), None)).is_err(),
+            load_profile_from(CHATBOT, &lookup(file.as_deref(), None)).is_err(),
             "{file:?}"
         );
     }
@@ -207,7 +207,7 @@ fn environment_paths_must_be_present_and_unpadded() {
         format!("{path}\n"),
     ] {
         assert!(
-            load_from(CHATBOT, &lookup(Some(&path), Some(&source))).is_err(),
+            load_profile_from(CHATBOT, &lookup(Some(&path), Some(&source))).is_err(),
             "{source:?}"
         );
     }
@@ -219,12 +219,12 @@ fn source_is_observed_but_never_loaded() {
     let source = write_file(&dir, "desired.json", "not a profile");
     let release = valid_profile_path().to_string_lossy().into_owned();
     let desired = source.to_string_lossy().into_owned();
-    let loaded = load_from(CHATBOT, &lookup(Some(&release), Some(&desired))).unwrap();
+    let loaded = load_profile_from(CHATBOT, &lookup(Some(&release), Some(&desired))).unwrap();
     assert_eq!(loaded.hash(), VALID_HASH);
     assert_eq!(loaded.observed_path(), source.as_path());
     let invalid = write_file(&dir, "release.json", "{}")
         .to_string_lossy()
         .into_owned();
     let valid = valid_profile_path().to_string_lossy().into_owned();
-    assert!(load_from(CHATBOT, &lookup(Some(&invalid), Some(&valid))).is_err());
+    assert!(load_profile_from(CHATBOT, &lookup(Some(&invalid), Some(&valid))).is_err());
 }
