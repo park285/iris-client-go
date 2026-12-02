@@ -195,7 +195,7 @@ handler는 `http::Request<RequestBody>`를 받아 `http::Response<Bytes>`를 돌
 
 Go 구현과 다른 점은 다음과 같습니다.
 
-- CA 묶음에 든 인증서를 서버가 그대로 내밀면, Go `crypto/x509`처럼 발급자 확인 없이 이름·유효 기간·서버 용도(EKU)만 확인하고 신뢰합니다. 배포가 `HEALTHCHECK_CA_CERT_FILE`에 서버 leaf 인증서를 지정하는 방식이 이 규칙에 기댑니다. 다른 인증서는 webpki 검증을 거칩니다.
+- CA 묶음에 든 인증서를 서버가 그대로 내밀면, Go `crypto/x509`처럼 발급자 확인 없이 이름·유효 기간·서버 용도(EKU)만 확인하고 신뢰합니다. 배포가 `HEALTHCHECK_CA_CERT_FILE`에 서버 leaf 인증서를 지정하는 방식이 이 규칙에 기댑니다. 다른 인증서는 webpki 검증을 거치며, `Roots::from(Arc<RootCertStore>)`로 만든 신뢰 목록(시스템 저장소 등)은 webpki 검증만 씁니다.
 - 클라이언트 인증서(mTLS)와 시스템 신뢰 저장소 기본값은 옮기지 않았습니다. 지금 이를 쓰는 소비자가 없으며, CA는 호출자가 `parse_roots`로 넘깁니다.
 - 인증서 재적재는 TLS 핸드셰이크 안에서 하지 않고, `serve`가 항상 띄우는 재적재 작업이 맡습니다.
 - 호출별 `context`와 요청 전체 제한 시간은 없습니다. 호출자가 future를 drop하거나 `tokio::time::timeout`으로 감쌉니다.

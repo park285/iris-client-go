@@ -42,6 +42,15 @@ impl Roots {
     }
 }
 
+impl From<Arc<RootCertStore>> for Roots {
+    fn from(store: Arc<RootCertStore>) -> Self {
+        Self {
+            store,
+            certificates: Vec::new(),
+        }
+    }
+}
+
 pub fn parse_roots(pem_bytes: &[u8]) -> Result<Roots, Error> {
     let mut roots = RootCertStore::empty();
     let mut certificates = Vec::new();
