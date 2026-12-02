@@ -137,6 +137,36 @@ Go SDK와 다른 점은 다음과 같습니다.
 두 대상은 pre-push 게이트(`scripts/ci/pre-push-gate.sh`)에 포함됩니다. CI는 `make rust`를, security 워크플로는 `make rust-audit`를
 실행합니다. 태그 release 게이트(`scripts/ci/release-gate.sh`)는 Go 모듈만 검사합니다.
 
+## Rust 크레이트 (kakaoformat)
+
+`kakaoformat/`은 shared-go `pkg/kakaoformat`을 옮긴 크레이트로, 봇이 KakaoTalk 평문으로 보낼 Markdown을 렌더합니다.
+iris-client와 같은 작업공간·툴체인을 쓰며, 소비자는 같은 방식으로 Git 커밋을 고정해 의존합니다.
+
+| Go | Rust |
+|---|---|
+| `kakaoformat.Render` | `kakaoformat::render` |
+| `kakaoformat.EscapeMarkdown` | `kakaoformat::escape_markdown` |
+| `kakaoformat.CodeRanges` | `kakaoformat::code_ranges`(입력을 빌리는 `CodeRange`) |
+| `kakaoformat.IsOpenChat` | `kakaoformat::is_open_chat` |
+
+파서는 pulldown-cmark 0.13.6(기본 기능 끔)입니다. goldmark와 다르게 해석하는 구문은 파싱 전에 입력을 고쳐 Go 결과에 맞춥니다.
+`kakaoformat/testdata/go-oracle.jsonl`은 Go 구현이 만든 렌더·이스케이프·코드 범위 기록 6,679건이고, 시험이 모든 기록의 일치를 확인합니다.
+기록은 Go 시험의 문자열, 무작위 입력, 그리고 무작위 입력의 불일치를 줄여 만든 회귀 입력으로 구성됩니다.
+두 봇(chat-bot-go-kakao, hololive-bot) 소스의 문자열 상수 55,965개도 모두 Go와 같게 렌더됩니다.
+
+수정에 쓰지 않은 새 무작위 입력 13,539건에서는 69건(0.51%)이 아직 Go와 다르게 렌더됩니다. 지금까지 관찰한 차이는 다음 범주입니다.
+
+- 각주 정의의 `]:` 바로 뒤에 탭이 오는 입력
+- 탭이나 네 칸 이상으로 들여쓴 줄이 문단·목록·표 경계에 걸리는 입력
+- 줄바꿈이 아닌 단독 `\r`이 코드 스팬·코드 블록·목록 표지와 맞닿은 입력, 코드 스팬 안의 CRLF
+- 리터럴 URL 바로 뒤의 강조 구분자가 URL 앞의 구분자와 짝을 이루는 입력
+- `[^1]:[^1][a]`, `[^a]()`처럼 각주 참조 모양이 링크와 겹치는 입력
+- 표 구분 행 뒤에 setext 밑줄(`=`)이나 이스케이프된 `|`가 오는 표 경계
+- 체크박스 바로 뒤의 역슬래시 줄바꿈이나 강조 구분자
+- `~~`와 `*` 구분자가 섞여 중첩되는 입력
+- 목록 항목 안 펜스 코드 블록의 공백만 있는 줄
+- 닫기가 막힌 `_`(`.`·`(` 다음 영숫자 앞)가 여는 구분자로 쓰이는 입력
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -518,6 +548,7 @@ webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
 iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
+kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
 ```
 
 ---

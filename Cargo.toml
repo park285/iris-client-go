@@ -1,5 +1,5 @@
 [workspace]
-members = ["iris-client"]
+members = ["iris-client", "kakaoformat"]
 resolver = "3"
 
 [workspace.package]
@@ -20,6 +20,7 @@ httpdate = "1.0.3"
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rcgen = "0.14.10"
 ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "logging"] }
