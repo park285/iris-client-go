@@ -222,6 +222,43 @@ Go 구현과 다른 점은 다음과 같습니다. 같은 인자·환경 21가�
 - `https`에는 `HEALTHCHECK_CA_CERT_FILE`이 필요합니다(시스템 신뢰 저장소를 쓰지 않음).
   `HEALTHCHECK_CLIENT_CERT_FILE`·`HEALTHCHECK_CLIENT_KEY_FILE`이 설정되어 있으면 클라이언트 인증서를 보내지 않고 오류로 알립니다.
 
+## Rust 크레이트 (workercontract)
+
+`workercontract/`는 shared-go `pkg/workercontract`(Stack Worker Contract v1)를 옮긴 크레이트입니다. 프로필 적재와 해시,
+작업자별 설정 해석, 프로필 파일 감시, 큐 표본 수집, 진단 봉투(`GET /diagnostics/workers`)와 Prometheus 계열을 맡습니다.
+계약 고정 자료는 shared-go와 같은 파일을 `workercontract/testdata/stack-worker-contract/v1/`에 둡니다.
+
+| shared-go `workercontract` | Rust |
+|---|---|
+| `LoadProfileFromEnv`, `LoadProfileFile`, `Identity` | `load_profile_from_env`, `load_profile_file`, `Identity` |
+| `DecodeWorkerSettingsSet` | `LoadedProfile::decode_settings(\|set\| ...)`. 닫힘 안에서 `set.decode::<T>("worker")`로 작업자마다 한 번씩 꺼내며, 꺼내지 않은 작업자가 남으면 실패합니다. |
+| `NewProfileFileChecker`, `Run` | `ProfileFileChecker::new`, `run` |
+| `NewQueueSampler`, `Sample`, `Run` | `QueueSampler::new`, `sample`, `run` |
+| `NewRegistry`, `Register`, `Seal` | `RegistryBuilder::new`, `register`, `seal` → `Registry` |
+| `Registry.Diagnostics`, `Metrics`, `Handler` | `Registry::diagnostics`, `metrics`, `response`(`http::Response<Bytes>`) |
+| `WritePrometheus`, `ShapeProblems`, `Counters`, `ExecutorTracker` | `write_prometheus`, `shape_problems`, `Counters`, `ExecutorTracker` |
+
+`ProfileFileChecker::run`과 `QueueSampler::run`은 끝나지 않는 반복이므로 호출자가 작업으로 띄우고 종료할 때 멈춥니다.
+
+Go와 같은 점은 다음과 같습니다. 고정 자료 19건과 변형 73건, 모두 92건을 Go와 Rust에 함께 넣어 아래 한 건 말고는 적재 판정과
+해시가 같음을 확인했습니다. 같은 등록 상태에서 진단 봉투가 같고 Prometheus 출력 171줄이 숫자 값까지 같았으며, 프로필 파일 감시의
+오류 코드도 없는 파일·심볼릭 링크·디렉터리·FIFO·`/dev/null`·권한 없는 파일·정규 파일 아래 경로·빈 파일·BOM·크기 초과 등 14가지 경로에서 같았습니다.
+
+- 프로필은 64 KiB 이하의 정규 파일만 `O_NOFOLLOW|O_NONBLOCK`으로 열어 읽고, BOM·중복 이름·뒤따르는 값·모르는 필드·
+  `1.0`이나 `1e0` 같은 정수 토큰·빠진 nullable 필드·작업자 집합 불일치·객체 자리의 배열을 거부합니다. 해시는 읽은 바이트의 SHA-256입니다.
+- 진단 봉투의 필드와 명시적 `null`, 32초 초과 시 `queue_snapshot_stale`, 응답 코드(모두 현재일 때 200, 아니면 503)가 같습니다.
+- Prometheus 계열 20개의 이름·도움말·형식·라벨이 같고, 카운터는 기동 때부터 0 값으로 나옵니다.
+
+Go 구현과 다른 점은 다음과 같습니다.
+
+- 봉투와 라벨의 `runtime`은 항상 `rust`입니다. Go에서 옮겨 온 서비스는 시계열의 `runtime` 라벨이 `go`에서 `rust`로 바뀝니다.
+- 지표 값은 `MetricValue`(`Flag`·`Count`·`Seconds`)로 두고 소수로 씁니다. Go는 `1.7871264e+09`처럼 지수로 쓰는 값이 있지만 수는 같습니다.
+- 설정 해석은 꺼낸 값을 다시 직렬화해 원본과 키 집합·객체와 배열 구분을 재귀로 비교하므로, 설정 형식은 `Deserialize`와 `Serialize`를 함께
+  구현하고 `skip_serializing_if`를 쓰지 않습니다. `null`은 `Option` 필드만 받지만, `serde_json::Value` 필드는 `null`도 받습니다(Go의 `any`는 거부).
+- settings 안의 유한하지 않은 수(`1e400`)를 Go는 설정 해석 때, Rust는 프로필 적재 때 거부합니다.
+- 등록은 `seal`이 `Registry`를 돌려주는 형태라 봉인 전 조회와 봉인 뒤 등록이 없습니다. `SettingsValidated`·`Runtime` 필드는 없고,
+  큐 표본은 생성자로만 만들어 음수 깊이 같은 잘못된 값을 표현할 수 없습니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -607,6 +644,7 @@ iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증,
 iris-h3/           # Rust 크레이트: HTTP/3 클라이언트·서버·인증서 재적재(iris-client와 shared-go transport/h3 이식)
 jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
 kakaoformat/       # Rust 크레이트: KakaoTalk 평문 Markdown 렌더러(shared-go kakaoformat 이식)
+workercontract/    # Rust 크레이트: Stack Worker Contract v1 프로필·진단·지표(shared-go workercontract 이식)
 ```
 
 ---
