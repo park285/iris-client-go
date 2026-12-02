@@ -33,6 +33,7 @@ subtle = "2.6.1"
 tempfile = "3.27.0"
 tokio = "1.54.1"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+x509-parser = { version = "0.18.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

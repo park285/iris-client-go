@@ -6,10 +6,11 @@ use std::time::Duration;
 use bytes::{Buf, Bytes};
 use h3::error::{Code, StreamError};
 use quinn::crypto::rustls::{HandshakeData, QuicClientConfig};
-use rustls::RootCertStore;
 use tokio::task::JoinHandle;
 
 use crate::error::{Error, Kind};
+use crate::roots::Roots;
+use crate::verifier::Verifier;
 
 const ALPN_H3: &[u8] = b"h3";
 
@@ -54,15 +55,14 @@ fn failed(error: impl std::fmt::Display) -> Error {
     Error::new(Kind::Failed, error)
 }
 
-pub fn client_config(
-    roots: Arc<RootCertStore>,
-    settings: QuicSettings,
-) -> Result<ClientConfig, Error> {
+pub fn client_config(roots: &Roots, settings: QuicSettings) -> Result<ClientConfig, Error> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = Verifier::new(roots, Arc::clone(&provider)).map_err(config_error)?;
     let mut crypto = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(config_error)?
-        .with_root_certificates(roots)
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
     crypto.alpn_protocols = vec![ALPN_H3.to_vec()];
     let quic = QuicClientConfig::try_from(crypto).map_err(config_error)?;

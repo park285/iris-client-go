@@ -15,7 +15,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
 use super::{RequestBody, Server, ServerOptions};
-use crate::testing::{Files, Pair, client, files, pair, read_all};
+use crate::testing::{Files, Pair, client, client_for, files, pair, pair_for, read_all};
 use crate::{Error, Kind, parse_roots};
 
 struct Running {
@@ -120,6 +120,21 @@ async fn requests_and_responses_round_trip() {
     running.serving.await.expect("serve");
 }
 
+#[tokio::test]
+async fn a_leaf_listed_as_its_own_root_is_trusted_for_an_ip_name() {
+    let identity = pair_for("127.0.0.1");
+    let running = start(&identity, echo);
+    let client = client_for(&identity.certificate, running.address, "127.0.0.1");
+    let response = client
+        .send(&post(running.address, "/listed"), &[])
+        .await
+        .expect("response");
+    assert_eq!(response.head.status, StatusCode::OK);
+    assert_eq!(read_all(response.body).await, b"POST /listed 0");
+    let _ = running.stop.send(());
+    running.serving.await.expect("serve");
+}
+
 async fn stalled_upload(identity: &Pair, address: SocketAddr) -> (StatusCode, Duration) {
     let roots = parse_roots(identity.authority.as_bytes()).expect("roots");
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -127,7 +142,7 @@ async fn stalled_upload(identity: &Pair, address: SocketAddr) -> (StatusCode, Du
     ))
     .with_protocol_versions(&[&rustls::version::TLS13])
     .expect("TLS 1.3")
-    .with_root_certificates(roots)
+    .with_root_certificates(Arc::clone(&roots.store))
     .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let config = quinn::ClientConfig::new(Arc::new(

@@ -9,8 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, Uri};
-use iris_h3::{Client, ClientOptions, Kind, QuicSettings, RecvBody};
-use rustls::RootCertStore;
+use iris_h3::{Client, ClientOptions, Kind, QuicSettings, RecvBody, Roots};
 
 use super::{Body, DialGuard, Incoming, Outgoing, transport_failure};
 use crate::endpoint::BaseEndpoint;
@@ -42,7 +41,7 @@ impl Stream {
     }
 }
 
-fn load_roots(ca_file: &str) -> Result<RootCertStore, Error> {
+fn load_roots(ca_file: &str) -> Result<Roots, Error> {
     if ca_file.is_empty() {
         return Err(Error::sentinel(Sentinel::MissingH3CaCertFile));
     }
@@ -72,7 +71,7 @@ fn port_of(base: &BaseEndpoint) -> Result<u16, Error> {
 impl H3Transport {
     pub(crate) fn new(settings: H3Settings<'_>, base: &BaseEndpoint) -> Result<Self, Error> {
         let roots = load_roots(settings.ca_file)?;
-        let config = iris_h3::client_config(Arc::new(roots), QuicSettings::STACK)
+        let config = iris_h3::client_config(&roots, QuicSettings::STACK)
             .map_err(|error| transport_failure(&error))?;
         let port = port_of(base)?;
         let options = ClientOptions {

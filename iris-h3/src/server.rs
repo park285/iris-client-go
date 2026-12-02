@@ -3,6 +3,7 @@ mod body;
 mod tests;
 
 use std::future::Future;
+use std::mem::DropGuard;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -87,7 +88,10 @@ impl Server {
     {
         let certificates = Arc::clone(&self.certificates);
         let interval = self.reload_interval;
-        let reload = tokio::spawn(async move { certificates.run(interval).await });
+        let reload = DropGuard::new(
+            tokio::spawn(async move { certificates.run(interval).await }),
+            |task| task.abort(),
+        );
         let (closing, closed) = watch::channel(());
         let mut connections = JoinSet::new();
         let handler = Arc::new(handler);
@@ -106,7 +110,7 @@ impl Server {
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
             }
         }
-        reload.abort();
+        drop(reload);
         self.drain(connections, &closing).await;
     }
 

@@ -175,7 +175,7 @@ iris-console gateway에서 옮겼고, `iris-client`는 serde로 디코딩하기 
 
 ## Rust 크레이트 (iris-h3)
 
-`iris-h3/`는 Iris·봇·gateway가 함께 쓰는 HTTP/3 계층입니다. TLS 1.3과 ring 공급자, ALPN `h3` 확인을 고정하고,
+`iris-h3/`는 shared-go `transport/h3`를 대신할 HTTP/3 계층이며, 지금은 `iris-client`가 이 위에서 동작합니다. TLS 1.3과 ring 공급자, ALPN `h3` 확인을 고정하고,
 QUIC 설정은 호출자가 `QuicSettings`로 정합니다(`QuicSettings::STACK`은 shared-go와 같은 초기 패킷 1200바이트,
 keep-alive 10초, idle 60초).
 
@@ -188,11 +188,14 @@ keep-alive 10초, idle 60초).
 handler는 `http::Request<RequestBody>`를 받아 `http::Response<Bytes>`를 돌려주며, `RequestBody`는 `http_body::Body`입니다.
 응답에 `Content-Length`가 없으면 본문 길이로 채웁니다(1xx·204·304 제외). 요청 헤더 한도는 Go와 같은 1 MiB입니다.
 `shutdown`이 끝나면 새 연결을 받지 않고 연결마다 GOAWAY를 보낸 뒤, 진행 중인 요청을 마치고 클라이언트가 연결을 닫기를
-`drain_timeout`까지 기다렸다가 남은 연결을 닫습니다. 인증서는 `reload_interval`(기본 `DEFAULT_RELOAD_INTERVAL`, 30초)마다
+`drain_timeout`까지 기다렸다가 남은 연결을 닫습니다. quic-go 클라이언트는 GOAWAY를 받으면 연결을 닫아 곧바로 끝나지만(측정 84 ms),
+`iris_h3::Client`(h3 0.0.8)는 GOAWAY를 기록만 하고 연결을 닫지 않으므로, 이 클라이언트가 연결을 쥐고 있으면 종료가 `drain_timeout`만큼
+걸립니다(측정: `drain_timeout` 5초에서 5.08초). `drain_timeout`은 서비스 정지 제한 시간보다 짧게 잡습니다. 인증서는 `reload_interval`(기본 `DEFAULT_RELOAD_INTERVAL`, 30초)마다
 다시 읽고, 읽기·해석·키 불일치에 실패하면 이전 인증서를 유지하며 같은 오류는 한 번만 경고합니다.
 
 Go 구현과 다른 점은 다음과 같습니다.
 
+- CA 묶음에 든 인증서를 서버가 그대로 내밀면, Go `crypto/x509`처럼 발급자 확인 없이 이름·유효 기간·서버 용도(EKU)만 확인하고 신뢰합니다. 배포가 `HEALTHCHECK_CA_CERT_FILE`에 서버 leaf 인증서를 지정하는 방식이 이 규칙에 기댑니다. 다른 인증서는 webpki 검증을 거칩니다.
 - 클라이언트 인증서(mTLS)와 시스템 신뢰 저장소 기본값은 옮기지 않았습니다. 지금 이를 쓰는 소비자가 없으며, CA는 호출자가 `parse_roots`로 넘깁니다.
 - 인증서 재적재는 TLS 핸드셰이크 안에서 하지 않고, `serve`가 항상 띄우는 재적재 작업이 맡습니다.
 - 호출별 `context`와 요청 전체 제한 시간은 없습니다. 호출자가 future를 drop하거나 `tokio::time::timeout`으로 감쌉니다.

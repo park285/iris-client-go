@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::sync::Arc;
+
 use rustls::RootCertStore;
 use rustls_pki_types::CertificateDer;
 
@@ -24,8 +26,25 @@ fn invalid(reason: impl std::fmt::Display) -> Error {
     Error::new(Kind::Config, format!("parse H3 CA cert file: {reason}"))
 }
 
-pub fn parse_roots(pem_bytes: &[u8]) -> Result<RootCertStore, Error> {
+#[derive(Debug)]
+pub struct Roots {
+    pub(crate) store: Arc<RootCertStore>,
+    pub(crate) certificates: Vec<CertificateDer<'static>>,
+}
+
+impl Roots {
+    pub const fn len(&self) -> usize {
+        self.certificates.len()
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.certificates.is_empty()
+    }
+}
+
+pub fn parse_roots(pem_bytes: &[u8]) -> Result<Roots, Error> {
     let mut roots = RootCertStore::empty();
+    let mut certificates = Vec::new();
     let mut remaining = pem_bytes;
     while !trim_space(remaining).is_empty() {
         let trimmed = trim_space(remaining);
@@ -36,13 +55,18 @@ pub fn parse_roots(pem_bytes: &[u8]) -> Result<RootCertStore, Error> {
         if decoded.block.kind != b"CERTIFICATE" || decoded.block.headers {
             return Err(invalid("unexpected PEM block"));
         }
+        let certificate = CertificateDer::from(decoded.block.bytes);
         roots
-            .add(CertificateDer::from(decoded.block.bytes))
+            .add(certificate.clone())
             .map_err(|error| invalid(format!("invalid certificate: {error}")))?;
+        certificates.push(certificate);
         remaining = decoded.rest;
     }
     if roots.is_empty() {
         return Err(invalid("no PEM certificate"));
     }
-    Ok(roots)
+    Ok(Roots {
+        store: Arc::new(roots),
+        certificates,
+    })
 }
