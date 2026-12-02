@@ -4,8 +4,6 @@ mod http1;
 use std::fmt;
 use std::future::Future;
 use std::mem::DropGuard;
-use std::net::IpAddr;
-use std::pin::Pin;
 
 use bytes::Bytes;
 use http::{HeaderMap, Method};
@@ -15,14 +13,7 @@ pub use self::h3::{H3Settings, H3Transport, is_loopback_host};
 pub use self::http1::Http1Transport;
 use crate::endpoint::BaseEndpoint;
 use crate::error::Error;
-
-pub type GuardError = Box<dyn std::error::Error + Send + Sync>;
-
-pub type GuardFuture<'a> = Pin<Box<dyn Future<Output = Result<(), GuardError>> + Send + 'a>>;
-
-pub trait DialGuard: Send + Sync {
-    fn check(&self, address: IpAddr) -> GuardFuture<'_>;
-}
+pub use iris_h3::{DialGuard, GuardError, GuardFuture};
 
 pub struct Outgoing {
     pub method: Method,
@@ -58,7 +49,7 @@ impl Body {
 }
 
 pub enum Transport {
-    H3(H3Transport),
+    H3(Box<H3Transport>),
     Http1(Http1Transport),
 }
 

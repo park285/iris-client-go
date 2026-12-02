@@ -1,6 +1,7 @@
 mod epoch;
 mod exchange;
 mod retry;
+mod send;
 #[cfg(test)]
 mod tests;
 
@@ -10,7 +11,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::Method;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
 use tokio::time::Instant;
 
@@ -18,15 +18,13 @@ use self::epoch::Epoch;
 use self::exchange::Prepared;
 use crate::endpoint::{self, BaseEndpoint};
 use crate::error::{Error, Sentinel, TransportError};
-use crate::hmac::{Signer, encode_query_component, hex, sha256_hex};
+use crate::hmac::{Signer, encode_query_component, sha256_hex};
 use crate::media;
-use crate::multipart::{self, Envelope};
 use crate::transport::{DialGuard, H3Settings, H3Transport, Http1Transport, Outgoing, Transport};
 use crate::types::{
-    MediaChunkRequest, MediaChunkResponse, MediaMetadata, MemberListResponse,
-    NicknameHistorySearchResponse, PartSpec, QueryMemberStatsRequest, QueryRecentMessagesRequest,
-    RecentMessagesResponse, ReplyAcceptedResponse, ReplyMention, ReplyRequest, ReplyStatusSnapshot,
-    RoomEventRecord, RoomListResponse, StatsResponse,
+    MediaChunkRequest, MediaChunkResponse, MemberListResponse, NicknameHistorySearchResponse,
+    QueryMemberStatsRequest, QueryRecentMessagesRequest, RecentMessagesResponse, ReplyMention,
+    ReplyStatusSnapshot, RoomEventRecord, RoomListResponse, StatsResponse,
 };
 
 pub const PATH_REPLY: &str = "/reply";
@@ -37,26 +35,13 @@ pub const PATH_ROOMS: &str = "/rooms";
 pub const PATH_QUERY_MEMBER_STATS: &str = "/query/member-stats";
 pub const PATH_QUERY_RECENT_MESSAGES: &str = "/query/recent-messages";
 pub const PATH_AUTH_EPOCH: &str = "/auth/epoch";
-
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_REQUEST_ID_MIN: usize = 8;
 const CLIENT_REQUEST_ID_MAX: usize = 160;
 const PATH_SEGMENT_MAX: usize = 160;
 const CONTENT_TYPE_JSON: &str = "application/json";
-const MSG_TYPE_TEXT: &str = "text";
-const MSG_TYPE_RICH_TEXT: &str = "richtext";
-const MSG_TYPE_IMAGE: &str = "image";
-const MSG_TYPE_IMAGE_MULTIPLE: &str = "image_multiple";
-const MSG_TYPE_FILE: &str = "file";
 const MIME_IMAGE_PNG: &str = "image/png";
-const ALLOWED_MEDIA_TYPES: [&str; 5] = [
-    MIME_IMAGE_PNG,
-    "image/jpeg",
-    "image/webp",
-    "image/gif",
-    "video/mp4",
-];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TransportKind {
@@ -321,8 +306,8 @@ impl ClientBuilder {
                     server_name: &self.h3_server_name,
                     guard: self.h3_dial_guard.clone(),
                 };
-                H3Transport::new(settings)
-                    .map(Transport::H3)
+                H3Transport::new(settings, base)
+                    .map(|transport| Transport::H3(Box::new(transport)))
                     .map_err(|error| error.context("build h3 transport"))
             }
         }
@@ -369,173 +354,6 @@ pub fn validate_client_request_id(id: &str) -> Result<(), Error> {
     ))
 }
 
-fn thread_id_value(thread_id: &str) -> Result<String, Error> {
-    let trimmed = thread_id.trim();
-    if trimmed.is_empty() {
-        return Err(Error::message("iris: threadId must not be blank"));
-    }
-    if !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(Error::message(format!(
-            "iris: threadId must be numeric, got {thread_id:?}"
-        )));
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn validate_mention(mention: &ReplyMention) -> Result<(), Error> {
-    mention.user_id.normalized().map_err(Error::message)?;
-    if mention.len < 0 {
-        return Err(Error::message(format!(
-            "iris: mention len must be positive, got {}",
-            mention.len
-        )));
-    }
-    let has_nickname = !mention.nickname.trim().is_empty();
-    let has_range = !mention.at.is_empty() && mention.len > 0;
-    if !has_nickname && !has_range {
-        return Err(Error::message("iris: mention requires nickname or at/len"));
-    }
-    if let Some(position) = mention.at.iter().find(|position| **position <= 0) {
-        return Err(Error::message(format!(
-            "iris: mention at positions must be positive, got {position}"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_send_options(options: &SendOptions) -> Result<(), Error> {
-    if let Some(id) = &options.client_request_id {
-        validate_client_request_id(id)?;
-    }
-    if let Some(thread_id) = &options.thread_id {
-        thread_id_value(thread_id)?;
-    }
-    options.mentions.iter().try_for_each(validate_mention)
-}
-
-fn client_request_id(options: &SendOptions) -> Option<String> {
-    options
-        .client_request_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-}
-
-fn thread_id(options: &SendOptions) -> Option<String> {
-    options
-        .thread_id
-        .as_deref()
-        .and_then(|value| thread_id_value(value).ok())
-}
-
-fn normalized_mentions(mentions: &[ReplyMention]) -> Result<Vec<ReplyMention>, Error> {
-    mentions
-        .iter()
-        .map(|mention| {
-            Ok(ReplyMention {
-                user_id: mention.user_id.normalized().map_err(Error::message)?,
-                ..mention.clone()
-            })
-        })
-        .collect()
-}
-
-fn detect_image_content_type(data: &[u8]) -> Result<&'static str, Error> {
-    match data {
-        [0x89, b'P', b'N', b'G', ..] => Ok(MIME_IMAGE_PNG),
-        [0xFF, 0xD8, 0xFF, ..] => Ok("image/jpeg"),
-        [
-            b'R',
-            b'I',
-            b'F',
-            b'F',
-            _,
-            _,
-            _,
-            _,
-            b'W',
-            b'E',
-            b'B',
-            b'P',
-            ..,
-        ] => Ok("image/webp"),
-        [b'G', b'I', b'F', b'8', ..] => Ok("image/gif"),
-        [_, _, _, _, b'f', b't', b'y', b'p', _, _, _, _, ..] => Ok("video/mp4"),
-        _ => Err(Error::message("iris: unrecognized image format")),
-    }
-}
-
-fn normalize_media_content_type(content_type: &str) -> Result<&'static str, Error> {
-    let trimmed = content_type.trim();
-    let essence = trimmed.split_once(';').map_or(trimmed, |(head, _)| head);
-    let normalized = essence.trim().to_lowercase();
-    ALLOWED_MEDIA_TYPES
-        .into_iter()
-        .find(|allowed| *allowed == normalized)
-        .ok_or_else(|| {
-            Error::message(format!(
-                "iris: unsupported image content type {content_type:?}"
-            ))
-        })
-}
-
-fn image_content_types(
-    images: &[Bytes],
-    explicit: Option<&str>,
-) -> Result<Vec<&'static str>, Error> {
-    let detected = images
-        .iter()
-        .enumerate()
-        .map(|(index, image)| {
-            detect_image_content_type(image)
-                .map_err(|error| error.context(&format!("image {index}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let Some(explicit) = explicit else {
-        return Ok(detected);
-    };
-    let normalized = normalize_media_content_type(explicit)?;
-    if images.len() != 1 {
-        return Err(Error::message(
-            "iris: imageContentType is supported only for SendImage",
-        ));
-    }
-    if normalized != detected[0] {
-        return Err(Error::message(format!(
-            "iris: imageContentType {normalized:?} does not match detected image format {:?}",
-            detected[0]
-        )));
-    }
-    Ok(detected)
-}
-
-fn validate_image_options(options: &SendOptions) -> Result<(), Error> {
-    if let Some(content_type) = &options.image_content_type {
-        normalize_media_content_type(content_type)?;
-    }
-    if !options.mentions.is_empty() {
-        return Err(Error::message(
-            "iris: mentions are supported only for text and richtext replies",
-        ));
-    }
-    Ok(())
-}
-
-fn validate_file_options(options: &SendOptions) -> Result<(), Error> {
-    if options.image_content_type.is_some() {
-        return Err(Error::message(
-            "iris: imageContentType is supported only for SendImage",
-        ));
-    }
-    if !options.mentions.is_empty() {
-        return Err(Error::message(
-            "iris: mentions are supported only for text and richtext replies",
-        ));
-    }
-    Ok(())
-}
-
 fn safe_path_segment(label: &str, value: &str) -> Result<String, Error> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -580,14 +398,6 @@ pub fn canonical_query(path: &str, params: &[(&str, String)]) -> String {
     format!("{path}?{}", pairs.join("&"))
 }
 
-fn boundary() -> Result<String, Error> {
-    let mut random = [0_u8; 16];
-    SystemRandom::new()
-        .fill(&mut random)
-        .map_err(|_| Error::message("iris: secure random source failed"))?;
-    Ok(hex(&random))
-}
-
 fn json_prepared(path: &str, body: &impl Serialize) -> Result<Prepared, Error> {
     let payload = serde_json::to_vec(body)
         .map_err(|error| Error::message(format!("post {path}: encode request body: {error}")))?;
@@ -598,44 +408,6 @@ fn json_prepared(path: &str, body: &impl Serialize) -> Result<Prepared, Error> {
         body: vec![Bytes::from(payload)],
         content_type: Some(CONTENT_TYPE_JSON.to_owned()),
     })
-}
-
-fn envelope_prepared(envelope: Envelope) -> Prepared {
-    Prepared {
-        method: Method::POST,
-        path: PATH_REPLY.to_owned(),
-        body: envelope.chunks,
-        body_sha256: envelope.body_sha256,
-        content_type: Some(envelope.content_type),
-    }
-}
-
-struct TextReply<'a> {
-    kind: &'a str,
-    room: &'a str,
-    data: &'a str,
-}
-
-struct ImageReply<'a> {
-    kind: &'a str,
-    room: &'a str,
-    images: &'a [Bytes],
-    content_types: &'a [&'static str],
-}
-
-fn image_manifest<'a>(images: &[Bytes], content_types: &[&'a str]) -> Vec<PartSpec<'a>> {
-    images
-        .iter()
-        .zip(content_types)
-        .enumerate()
-        .map(|(index, (image, content_type))| PartSpec {
-            index,
-            sha256_hex: sha256_hex(image),
-            byte_length: image.len(),
-            content_type,
-            file_name: None,
-        })
-        .collect()
 }
 
 impl Client {
@@ -650,183 +422,9 @@ impl Client {
     pub async fn close(&self) {
         self.inner.transport.close().await;
     }
-
-    pub async fn send_message(
-        &self,
-        room: &str,
-        message: &str,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        let reply = TextReply {
-            kind: MSG_TYPE_TEXT,
-            room,
-            data: message,
-        };
-        self.send_text(&reply, options)
-            .await
-            .map_err(|error| error.context("send iris reply"))
-    }
-
-    pub async fn send_rich_text(
-        &self,
-        room: &str,
-        markdown: &str,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        let reply = TextReply {
-            kind: MSG_TYPE_RICH_TEXT,
-            room,
-            data: markdown,
-        };
-        self.send_text(&reply, options)
-            .await
-            .map_err(|error| error.context("send iris reply-richtext"))
-    }
-
-    async fn send_text(
-        &self,
-        reply: &TextReply<'_>,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        validate_send_options(options).map_err(|error| error.context("validate send options"))?;
-        let client_request_id = client_request_id(options);
-        let thread_id = thread_id(options);
-        let request = ReplyRequest {
-            client_request_id: client_request_id.as_deref(),
-            kind: reply.kind,
-            room: reply.room,
-            data: reply.data,
-            thread_id: thread_id.as_deref(),
-            mentions: normalized_mentions(&options.mentions)?,
-        };
-        let prepared = json_prepared(PATH_REPLY, &request)?;
-        self.inner
-            .post_reply(&prepared, client_request_id.is_some())
-            .await
-    }
-
-    pub async fn send_image(
-        &self,
-        room: &str,
-        image: impl Into<Bytes>,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        validate_send_options(options).map_err(|error| error.context("validate send options"))?;
-        validate_image_options(options).map_err(|error| error.context("validate send options"))?;
-        let images = [image.into()];
-        multipart::validate_images(&images)
-            .map_err(|error| error.context("validate image payload"))?;
-        let content_types = image_content_types(&images, options.image_content_type.as_deref())
-            .map_err(|error| error.context("validate image content type"))?;
-        let reply = ImageReply {
-            kind: MSG_TYPE_IMAGE,
-            room,
-            images: &images,
-            content_types: &content_types,
-        };
-        self.send_images(&reply, options)
-            .await
-            .map_err(|error| error.context("send iris image"))
-    }
-
-    pub async fn send_multiple_images(
-        &self,
-        room: &str,
-        images: Vec<Bytes>,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        validate_send_options(options).map_err(|error| error.context("validate send options"))?;
-        validate_image_options(options).map_err(|error| error.context("validate send options"))?;
-        multipart::validate_images(&images)
-            .map_err(|error| error.context("validate image payloads"))?;
-        if options.image_content_type.is_some() {
-            let error = Error::message("iris: imageContentType is supported only for SendImage");
-            return Err(error.context("validate image content type"));
-        }
-        let content_types = image_content_types(&images, None)
-            .map_err(|error| error.context("validate image content type"))?;
-        let reply = ImageReply {
-            kind: MSG_TYPE_IMAGE_MULTIPLE,
-            room,
-            images: &images,
-            content_types: &content_types,
-        };
-        self.send_images(&reply, options)
-            .await
-            .map_err(|error| error.context("send iris multiple images"))
-    }
 }
 
 impl Client {
-    async fn send_images(
-        &self,
-        reply: &ImageReply<'_>,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        let client_request_id = client_request_id(options);
-        let thread_id = thread_id(options);
-        let metadata = MediaMetadata {
-            client_request_id: client_request_id.as_deref(),
-            kind: reply.kind,
-            room: reply.room,
-            thread_id: thread_id.as_deref(),
-            images: Some(image_manifest(reply.images, reply.content_types)),
-            files: None,
-        };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::message(format!("post {PATH_REPLY}: encode metadata: {error}"))
-        })?;
-        let envelope = multipart::image_envelope(
-            &boundary()?,
-            Bytes::from(metadata),
-            reply.images,
-            reply.content_types,
-        )
-        .map_err(|error| error.context("validate multipart envelope"))?;
-        self.inner
-            .post_reply(&envelope_prepared(envelope), client_request_id.is_some())
-            .await
-    }
-
-    pub async fn send_file(
-        &self,
-        room: &str,
-        file: &ReplyFile,
-        options: &SendOptions,
-    ) -> Result<ReplyAcceptedResponse, Error> {
-        validate_send_options(options).map_err(|error| error.context("validate send options"))?;
-        validate_file_options(options).map_err(|error| error.context("validate send options"))?;
-        let content_type = multipart::normalize_reply_file(file)
-            .map_err(|error| error.context("validate file payload"))?;
-        let client_request_id = client_request_id(options);
-        let thread_id = thread_id(options);
-        let metadata = MediaMetadata {
-            client_request_id: client_request_id.as_deref(),
-            kind: MSG_TYPE_FILE,
-            room,
-            thread_id: thread_id.as_deref(),
-            images: None,
-            files: Some(vec![PartSpec {
-                index: 0,
-                sha256_hex: sha256_hex(file.data()),
-                byte_length: file.data().len(),
-                content_type: &content_type,
-                file_name: Some(file.file_name()),
-            }]),
-        };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::message(format!("post {PATH_REPLY}: encode metadata: {error}"))
-        })?;
-        let envelope = multipart::file_envelope(&boundary()?, &metadata, file, &content_type)
-            .map_err(|error| {
-                error.context(&format!("post {PATH_REPLY}: create multipart body factory"))
-            })?;
-        self.inner
-            .post_reply(&envelope_prepared(envelope), client_request_id.is_some())
-            .await
-            .map_err(|error| error.context("send iris file"))
-    }
-
     pub async fn get_reply_status(&self, request_id: &str) -> Result<ReplyStatusSnapshot, Error> {
         let segment = safe_path_segment("request ID", request_id)
             .map_err(|error| error.context("get reply status"))?;

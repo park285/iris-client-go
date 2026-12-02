@@ -16,18 +16,15 @@ test-support = []
 [dependencies]
 base64ct = { workspace = true }
 bytes = { workspace = true }
-h3 = { workspace = true }
-h3-quinn = { workspace = true }
 http = { workspace = true }
 http-body = { workspace = true }
 http-body-util = { workspace = true }
 httpdate = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
-quinn = { workspace = true }
+iris-h3 = { workspace = true }
+jsonv = { workspace = true }
 ring = { workspace = true }
-rustls = { workspace = true }
-rustls-pki-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 subtle = { workspace = true }
@@ -35,8 +32,13 @@ tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros", "
 tracing = { workspace = true }
 
 [dev-dependencies]
+h3 = { workspace = true }
+h3-quinn = { workspace = true }
 hyper = { workspace = true, features = ["server"] }
+quinn = { workspace = true }
 rcgen = { workspace = true }
+rustls = { workspace = true }
+rustls-pki-types = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 

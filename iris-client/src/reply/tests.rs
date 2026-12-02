@@ -1,9 +1,12 @@
+use std::future::{Ready, ready};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use super::{
     REPLY_ADMISSION_RETENTION, REPLY_AUTOMATIC_REPLAY_HORIZON, REPLY_REISSUE_MAX_GENERATIONS,
-    REPLY_REPLAY_HORIZON_MARGIN, ReissueError, ReplyStatusClass, classify_reply_status,
-    reissued_client_request_id, reply_status_room_not_joined,
+    REPLY_REPLAY_HORIZON_MARGIN, ReissueError, ReissueFailure, ReplyStatusClass,
+    classify_reply_status, reissued_client_request_id, reply_status_room_not_joined,
+    send_with_reissue,
 };
 use crate::types::ReplyStatusSnapshot;
 
@@ -149,4 +152,129 @@ fn room_not_joined_requires_failed_state_and_exact_reason() {
         "failed",
         Some("ROOM_NOT_JOINED")
     )));
+}
+
+const BASE: &str = "chatbotgo:abc123";
+const CONFLICT: &str = "conflict";
+
+type Outcome = Result<u32, &'static str>;
+type Sent = (String, u32);
+
+struct Sends {
+    outcomes: Mutex<Vec<Outcome>>,
+    seen: Mutex<Vec<Sent>>,
+}
+
+impl Sends {
+    fn new(mut outcomes: Vec<Outcome>) -> Self {
+        outcomes.reverse();
+        Self {
+            outcomes: Mutex::new(outcomes),
+            seen: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn send(&self, client_request_id: String, generation: u32) -> Ready<Outcome> {
+        self.seen
+            .lock()
+            .expect("seen")
+            .push((client_request_id, generation));
+        ready(
+            self.outcomes
+                .lock()
+                .expect("outcomes")
+                .pop()
+                .expect("scripted outcome"),
+        )
+    }
+
+    fn seen(&self) -> Vec<Sent> {
+        std::mem::take(&mut *self.seen.lock().expect("seen"))
+    }
+}
+
+fn is_conflict(error: &&'static str) -> bool {
+    *error == CONFLICT
+}
+
+async fn run(sends: &Sends) -> Result<u32, String> {
+    send_with_reissue(
+        BASE,
+        reissued_client_request_id,
+        is_conflict,
+        |id, generation| sends.send(id, generation),
+    )
+    .await
+    .map_err(|failure| failure.to_string())
+}
+
+fn ladder(generations: u32) -> Vec<Sent> {
+    (0..generations)
+        .map(|generation| match generation {
+            0 => (BASE.to_owned(), 0),
+            _ => (format!("{BASE}:r{generation}"), generation),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn conflicts_reissue_until_accepted() {
+    let first = Sends::new(vec![Ok(7)]);
+    let third = Sends::new(vec![Err(CONFLICT), Err(CONFLICT), Ok(9)]);
+    let outcomes = (run(&first).await, run(&third).await);
+    assert_eq!(
+        (outcomes, first.seen(), third.seen()),
+        ((Ok(7), Ok(9)), ladder(1), ladder(3))
+    );
+}
+
+#[tokio::test]
+async fn the_last_conflict_exhausts_the_ladder() {
+    let sends = Sends::new(vec![Err(CONFLICT); 3]);
+    let outcome = run(&sends).await;
+    assert_eq!(
+        (outcome, sends.seen().len()),
+        (
+            Err("iris: reply reissue generations exhausted: conflict".to_owned()),
+            usize::try_from(REPLY_REISSUE_MAX_GENERATIONS + 1).expect("small")
+        )
+    );
+}
+
+#[tokio::test]
+async fn other_errors_stop_at_their_generation() {
+    let sends = Sends::new(vec![Err(CONFLICT), Err("down")]);
+    let outcome = run(&sends).await;
+    assert_eq!(
+        (outcome, sends.seen()),
+        (
+            Err("iris: reply send failed at reissue generation 1: down".to_owned()),
+            ladder(2)
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_base_that_cannot_be_reissued_keeps_the_conflict() {
+    let sends = Sends::new(vec![Err(CONFLICT)]);
+    let outcome = send_with_reissue(
+        "chatbotgo:abc123:r1",
+        reissued_client_request_id,
+        is_conflict,
+        |id, generation| sends.send(id, generation),
+    )
+    .await;
+    let failure = outcome.expect_err("underivable");
+    assert_eq!(
+        failure.to_string(),
+        "iris: derive reissued clientRequestId generation=1: iris: reply reissue base already carries a reissue suffix: base=\"chatbotgo:abc123:r1\""
+    );
+    assert!(matches!(
+        failure,
+        ReissueFailure::Underivable {
+            generation: 1,
+            conflict: CONFLICT,
+            error: ReissueError::BaseAlreadyReissued { .. }
+        }
+    ));
 }

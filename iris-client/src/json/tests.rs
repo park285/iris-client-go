@@ -20,6 +20,24 @@ fn decode_rejects_duplicate_names_at_any_depth() {
 }
 
 #[test]
+fn decode_requires_objects_where_structs_are_expected() {
+    #[derive(Debug, Deserialize)]
+    struct Outer {
+        #[serde(rename = "inner")]
+        _inner: Option<Sample>,
+        #[serde(rename = "list")]
+        _list: Vec<Sample>,
+        #[serde(rename = "pair")]
+        _pair: (i64, Sample),
+    }
+    assert!(decode::<Sample>(br#"["a",[1]]"#).is_err());
+    assert!(decode::<Outer>(br#"{"inner":{"name":"a"},"list":[{}],"pair":[1,{}]}"#).is_ok());
+    assert!(decode::<Outer>(br#"{"inner":["a",[1]],"list":[{}],"pair":[1,{}]}"#).is_err());
+    assert!(decode::<Outer>(br#"{"inner":null,"list":[["a",[1]]],"pair":[1,{}]}"#).is_err());
+    assert!(decode::<Outer>(br#"{"inner":null,"list":[],"pair":[1,["a",[1]]]}"#).is_err());
+}
+
+#[test]
 fn decode_zero_fills_null_members_and_elements() {
     let sample: Sample = decode(br#"{"name":null,"items":[1,null,3]}"#).expect("decode");
     assert_eq!(
@@ -31,6 +49,42 @@ fn decode_zero_fills_null_members_and_elements() {
     );
     let sample: Sample = decode(br#"{"items":null}"#).expect("decode");
     assert_eq!(sample, Sample::default());
+}
+
+#[test]
+fn decode_matches_go_jsontext_verdicts() {
+    let accepted: [&[u8]; 5] = [
+        br#"{"name":"a"}  "#,
+        br#"{"other":1e400}"#,
+        br#"{"Name":"x"}"#,
+        br#"{"name":"a","items":[1,2]}"#,
+        br#"{"name":"a\u0000"}"#,
+    ];
+    let rejected: [&[u8]; 9] = [
+        br#"{"name":"a","name":"b"}"#,
+        br#"{"name":"a"} x"#,
+        br#"{"name":"\ud800"}"#,
+        b"{\"name\":\"\xff\"}",
+        "\u{feff}{\"name\":\"a\"}".as_bytes(),
+        br#"{"other":{"x":1,"x":2}}"#,
+        b"{\"name\":\"a\tb\"}",
+        br#"{"items":[1.5]}"#,
+        br#"{"other":-01}"#,
+    ];
+    for input in accepted {
+        assert!(
+            decode::<Sample>(input).is_ok(),
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
+    for input in rejected {
+        assert!(
+            decode::<Sample>(input).is_err(),
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
 }
 
 #[test]
