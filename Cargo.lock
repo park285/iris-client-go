@@ -337,6 +337,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "healthprobe"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "iris-h3",
+ "rcgen",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

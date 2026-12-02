@@ -200,6 +200,28 @@ Go 구현과 다른 점은 다음과 같습니다.
 - 인증서 재적재는 TLS 핸드셰이크 안에서 하지 않고, `serve`가 항상 띄우는 재적재 작업이 맡습니다.
 - 호출별 `context`와 요청 전체 제한 시간은 없습니다. 호출자가 future를 drop하거나 `tokio::time::timeout`으로 감쌉니다.
 
+## Rust 크레이트 (healthprobe)
+
+`healthprobe/`는 shared-go `transport/healthprobe.RunMain`을 옮긴 컨테이너 상태 확인 명령입니다. 봇의 상태 확인 바이너리는
+일반 `fn main`에서 `ExitCode::from(healthprobe::run_main(&args, &mut stdout, &mut stderr))`를 돌려줍니다. `run_main`은 자체
+current-thread tokio 런타임을 띄우므로 이미 도는 tokio 런타임 안에서 부르면 패닉합니다.
+
+Go와 같은 점은 다음과 같습니다.
+
+- 인자 형식 `<url> [url...]`, `--api-key-env <env> <url> [url...]`, `--body <url>`, `--body-api-key-env <env> <url>`과 사용법 문구,
+  종료 코드(성공 0, 실패 1, 사용법·빈 환경 변수 이름 2)가 같습니다.
+- 여러 URL은 동시에 확인하고, 첫 실패가 나머지를 취소합니다. 명령 전체는 4초 안에 끝나며, 응답 본문은 64 KiB까지 읽습니다.
+- API 키는 `X-API-Key` 헤더로 보내고, `http`는 HTTP/1.1, `https`는 `iris-h3` 위의 HTTP/3로 확인합니다.
+  `HEALTHCHECK_CA_CERT_FILE`과 `HEALTHCHECK_SERVER_NAME`의 뜻도 같습니다.
+- stderr 문구는 `check <url>: fetch URL: <url> status: 404`처럼 같은 형식이고, 전송 오류의 세부 문구만 Rust 오류 문구입니다.
+
+Go 구현과 다른 점은 다음과 같습니다. 같은 인자·환경 21가지로 Go와 Rust를 함께 돌려, 아래 두 경우 말고는 종료 코드와 stdout이
+같음을 확인했습니다.
+
+- 리다이렉트를 따라가지 않고 3xx를 실패로 봅니다. 상태 확인 경로는 리다이렉트하지 않습니다.
+- `https`에는 `HEALTHCHECK_CA_CERT_FILE`이 필요합니다(시스템 신뢰 저장소를 쓰지 않음).
+  `HEALTHCHECK_CLIENT_CERT_FILE`·`HEALTHCHECK_CLIENT_KEY_FILE`이 설정되어 있으면 클라이언트 인증서를 보내지 않고 오류로 알립니다.
+
 ## 빠른 시작 (Quick Start)
 
 ### 1. 메시지 발송 (Sending Messages)
@@ -580,6 +602,7 @@ webhook/           # durable WebhookHandler, DecodeMessage와 메시지 스키�
 webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
+healthprobe/       # Rust 크레이트: 컨테이너 상태 확인 명령(shared-go transport/healthprobe 이식)
 iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
 iris-h3/           # Rust 크레이트: HTTP/3 클라이언트·서버·인증서 재적재(iris-client와 shared-go transport/h3 이식)
 jsonv/             # Rust 크레이트: Go jsontext 판정을 따르는 JSON 값 모델(iris-console gateway에서 이식)
