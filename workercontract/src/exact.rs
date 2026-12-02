@@ -4,6 +4,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+#[cfg(test)]
+mod tests;
+
 pub fn decode<T: DeserializeOwned + Serialize>(raw: &Value, path: &str) -> Result<T, String> {
     let decoded = T::deserialize(raw).map_err(|error| format!("{path}: {error}"))?;
     let encoded = serde_json::to_value(&decoded).map_err(|error| format!("{path}: {error}"))?;
@@ -14,6 +17,11 @@ pub fn decode<T: DeserializeOwned + Serialize>(raw: &Value, path: &str) -> Resul
 fn same_shape(raw: &Value, encoded: &Value, path: &str) -> Result<(), String> {
     match (raw, encoded) {
         (Value::Object(raw), Value::Object(encoded)) => same_members(raw, encoded, path),
+        (Value::Array(raw), Value::Array(encoded)) if raw.len() != encoded.len() => Err(format!(
+            "{path}: {} items decode to {}",
+            raw.len(),
+            encoded.len()
+        )),
         (Value::Array(raw), Value::Array(encoded)) => raw
             .iter()
             .zip(encoded)

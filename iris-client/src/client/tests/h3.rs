@@ -135,6 +135,25 @@ async fn guard_denial_is_not_sent_and_not_retried() {
 }
 
 #[tokio::test]
+async fn a_guarded_lookup_failure_is_not_sent() {
+    let ca = authority();
+    let guard = Recording::default();
+    let client = Client::builder()
+        .base_url("https://iris.invalid:443")
+        .bot_token(TOKEN)
+        .h3_ca_cert_file(&ca.ca_file)
+        .h3_dial_guard(guard.clone())
+        .build()
+        .expect("client");
+    let error = client.get_rooms().await.expect_err("lookup");
+    assert!(
+        error.is_not_sent() && error.to_string().contains("resolve h3 dial addr"),
+        "{error}"
+    );
+    assert_eq!(guard.seen().len(), 0);
+}
+
+#[tokio::test]
 async fn unspecified_addresses_are_rejected_before_the_guard() {
     let ca = authority();
     for base in ["https://0.0.0.0:443", "https://[::]:443"] {

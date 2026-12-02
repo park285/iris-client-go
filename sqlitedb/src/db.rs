@@ -103,16 +103,19 @@ impl Db {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(background) = background {
-            background.stop().await;
-        }
-        let permit = self.inner.gate.acquire(Priority::High).await;
         let inner = Arc::clone(&self.inner);
-        blocking(move || {
-            let closed = inner.shut();
-            drop(permit);
-            closed
-        })
+        joined(tokio::spawn(async move {
+            if let Some(background) = background {
+                background.stop().await;
+            }
+            let permit = inner.gate.acquire(Priority::High).await;
+            blocking(move || {
+                let closed = inner.shut();
+                drop(permit);
+                closed
+            })
+            .await?
+        }))
         .await?
     }
 
@@ -215,7 +218,11 @@ impl Inner {
 pub async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Error> {
-    match tokio::task::spawn_blocking(task).await {
+    joined(tokio::task::spawn_blocking(task)).await
+}
+
+async fn joined<T>(task: tokio::task::JoinHandle<T>) -> Result<T, Error> {
+    match task.await {
         Ok(value) => Ok(value),
         Err(error) => match error.try_into_panic() {
             Ok(payload) => panic::resume_unwind(payload),

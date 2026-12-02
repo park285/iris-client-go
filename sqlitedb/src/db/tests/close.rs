@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::{count, exec, hold_snapshot, open, options};
@@ -92,5 +93,54 @@ async fn a_closed_database_rejects_work() {
         matches!(written, Err(WriteError::NotStarted(Error::Closed)))
             && matches!(read, Err(Error::Closed))
             && matches!(closed_again, Err(Error::Closed))
+    );
+}
+
+fn hold_writer(
+    db: &Arc<Db>,
+    held: Duration,
+) -> (oneshot::Receiver<()>, tokio::task::JoinHandle<()>) {
+    let (entered, started) = oneshot::channel();
+    let db = Arc::clone(db);
+    let task = tokio::spawn(async move {
+        db.write(WriteOptions::default(), move |_| {
+            entered.send(()).expect("entered");
+            std::thread::sleep(held);
+            Ok::<_, &str>(())
+        })
+        .await
+        .expect("held write");
+    });
+    (started, task)
+}
+
+async fn reopen(options: &crate::Options) -> Result<Db, Error> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match Db::open(options.clone()).await {
+            Err(Error::InUse) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_close_still_finishes() {
+    let dir = TempDir::new().expect("dir");
+    let options = options(&dir);
+    let db = Arc::new(open(&options).await);
+    let (started, holder) = hold_writer(&db, Duration::from_millis(300));
+    started.await.expect("started");
+    let abandoned = tokio::time::timeout(Duration::from_millis(50), db.close())
+        .await
+        .is_err();
+    holder.await.expect("holder");
+    let reopened = reopen(&options).await;
+    assert!(
+        abandoned && reopened.is_ok(),
+        "{abandoned} {:?}",
+        reopened.err()
     );
 }

@@ -2,26 +2,6 @@ use super::Store;
 
 const SENTINEL: char = '\u{e000}';
 
-fn replaced(store: &Store, text: &str) -> String {
-    let tokens: Vec<String> = (0..store.values.len())
-        .map(|index| store.token(index))
-        .collect();
-    let mut output = String::new();
-    let mut rest = text;
-    'scan: while let Some(ch) = rest.chars().next() {
-        for (token, value) in tokens.iter().zip(&store.values) {
-            if let Some(after) = rest.strip_prefix(token.as_str()) {
-                output.push_str(value);
-                rest = after;
-                continue 'scan;
-            }
-        }
-        output.push(ch);
-        rest = &rest[ch.len_utf8()..];
-    }
-    output
-}
-
 struct Random(u64);
 
 impl Random {
@@ -32,51 +12,60 @@ impl Random {
         usize::try_from(self.0 % u64::try_from(limit).expect("limit")).expect("index")
     }
 
-    fn join(&mut self, fragments: &[String], limit: usize) -> String {
-        (0..self.below(limit))
-            .map(|_| fragments[self.below(fragments.len())].as_str())
-            .collect()
+    fn pick<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+        choices[self.below(choices.len())]
+    }
+}
+
+const TEXT: [&str; 9] = ["", "CODE", "NEUTRALIZED", "0", "1", "10", "x", "한", " "];
+
+#[test]
+fn restoring_both_stores_returns_every_value() {
+    let mut random = Random(20_261_202);
+    for _ in 0..2000 {
+        let mut literal = Store::new(SENTINEL, "NEUTRALIZED");
+        let mut code = Store::new(SENTINEL, "CODE");
+        let mut text = String::new();
+        let mut expected = String::new();
+        for _ in 0..random.below(12) {
+            let plain = format!("{}{}", random.pick(&TEXT), random.pick(&TEXT));
+            text.push_str(&plain);
+            expected.push_str(&plain);
+            let value = format!("{}{}", random.pick(&TEXT), random.pick(&TEXT));
+            expected.push_str(&value);
+            if random.below(2) == 0 {
+                text.push_str(&literal.put(value));
+            } else {
+                let inner = literal.put(value);
+                text.push_str(&code.put(inner));
+            }
+        }
+        assert_eq!(literal.restore(&code.restore(&text)), expected, "{text:?}");
     }
 }
 
 #[test]
-fn restore_matches_token_replacement() {
-    let fragments: Vec<String> = [
-        "\u{e000}",
-        "\u{e000}",
-        "CODE",
-        "NEUTRALIZED",
-        "0",
-        "1",
-        "10",
-        "00",
-        "+",
-        "x",
-        "한",
-        "\u{e000}CODE0\u{e000}",
+fn malformed_tokens_stay_as_text() {
+    let mut code = Store::new(SENTINEL, "CODE");
+    code.put("v".to_owned());
+    let cases = [
+        "\u{e000}CODE0",
+        "\u{e000}CODE\u{e000}",
+        "\u{e000}CODE00\u{e000}",
         "\u{e000}CODE1\u{e000}",
-        "\u{e000}CODE10\u{e000}",
-        "\u{e000}NEUTRALIZED0\u{e000}",
+        "\u{e000}\u{e000}CODE0\u{e000}",
         "\u{e000}CODE99999999999999999999999\u{e000}",
     ]
-    .map(str::to_owned)
-    .into();
-    let mut random = Random(20_261_103);
-    for _ in 0..2000 {
-        let kind = ["CODE", "NEUTRALIZED"][random.below(2)];
-        let mut store = Store::new(SENTINEL, kind);
-        let values: Vec<String> = (0..=random.below(3))
-            .map(|_| random.join(&fragments, 3))
-            .collect();
-        for index in 0..[0, 1, 2, 3, 11, 12][random.below(6)] {
-            store.put(values[index % values.len()].clone());
-        }
-        let text = random.join(&fragments, 16);
-        assert_eq!(
-            store.restore(&text),
-            replaced(&store, &text),
-            "{kind:?} {text:?} {:?}",
-            store.values
-        );
-    }
+    .map(|text| code.restore(text));
+    assert_eq!(
+        cases,
+        [
+            "\u{e000}CODE0",
+            "\u{e000}CODE\u{e000}",
+            "\u{e000}CODE00\u{e000}",
+            "\u{e000}CODE1\u{e000}",
+            "\u{e000}v",
+            "\u{e000}CODE99999999999999999999999\u{e000}",
+        ]
+    );
 }

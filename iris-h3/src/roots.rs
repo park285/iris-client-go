@@ -33,12 +33,12 @@ pub struct Roots {
 }
 
 impl Roots {
-    pub const fn len(&self) -> usize {
-        self.certificates.len()
+    pub fn len(&self) -> usize {
+        self.store.len()
     }
 
-    pub const fn is_empty(&self) -> bool {
-        self.certificates.is_empty()
+    pub fn is_empty(&self) -> bool {
+        self.store.is_empty()
     }
 }
 

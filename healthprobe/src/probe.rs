@@ -41,7 +41,6 @@ struct Target<'a> {
     uri: Uri,
     host: String,
     port: u16,
-    ipv6: bool,
     https: bool,
 }
 
@@ -69,7 +68,6 @@ fn parse(raw: &str) -> Result<Target<'_>, String> {
         raw,
         host: bare.unwrap_or(host).to_owned(),
         port: uri.port_u16().unwrap_or(default_port),
-        ipv6: bare.is_some(),
         https,
         uri,
     })

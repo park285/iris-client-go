@@ -169,3 +169,17 @@ async fn jitter_spreads_each_delay() {
         && (Duration::from_secs(2)..Duration::from_secs(2) + jitter).contains(&delays[1]);
     assert!(result.is_ok() && spread, "{delays:?}");
 }
+
+#[test]
+fn zero_delays_retry_without_a_timer() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let script = Script::new(3);
+    let options = RetryOptions {
+        max_attempts: 3,
+        ..RetryOptions::default()
+    };
+    let result = runtime.block_on(with_retry(&options, || script.call()));
+    assert_eq!((result, script.calls()), (Ok(3), 3));
+}

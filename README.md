@@ -174,10 +174,23 @@ iris-client와 같은 작업공간·툴체인을 쓰며, 소비자는 같은 방
 - 목록 항목 안 펜스 코드 블록의 공백만 있는 줄
 - 닫기가 막힌 `_`(`.`·`(` 다음 영숫자 앞)가 여는 구분자로 쓰이는 입력
 
+Go 구현과 다른 점은 다음과 같습니다.
+
+- 코드 스팬과 `*\u{200b}` 같은 보존 표지를 자리표로 바꿨다가 되돌릴 때, Go는 보존 표지 뒤에 `CODE0` 같은 글자가 오면 두 자리표를
+  섞어 읽어 사용자 영역 문자(U+E000 부근)를 출력에 남깁니다. Rust는 자리표를 종류별로 통째로 건너뛰어 입력 글자를 그대로 되돌립니다.
+- 블록과 인라인 중첩이 128단계를 넘으면 렌더하지 않고 입력을 그대로 돌려줍니다. 렌더러가 재귀하므로 스택이 넘치지 않게 막은 것이며,
+  목록은 목록과 항목이 한 단계씩 차지해 약 63단계까지 렌더합니다. Go는 깊이 제한 없이 렌더합니다.
+- 입력에 없는 사용자 영역 문자 둘을 고를 수 없거나 입력이 `⸺`·`⸻`·`꙳`·`⸿`를 모두 담으면 렌더하지 않고 입력을 그대로 돌려줍니다.
+  입력에 폼 피드(`\x0c`)가 있으면 단독 `\r`을 줄바꿈과 구분하는 보정을 하지 않으므로, 단독 `\r`이 섞인 입력은 Go와 다르게 렌더될 수 있습니다.
+
+링크 글자와 주소가 대소문자만 다를 때 주소만 남기는 판정은 Go `strings.EqualFold`와 같은 단순 대소문자 접기를 씁니다(`ς`·`σ`, `ſ`·`s`는 같고
+`İ`·`i`, `ı`·`i`는 다름). 짝 없는 `~~`가 많은 입력도 선형 시간에 렌더합니다(release 빌드에서 `~~a ` 25,000번 반복 19 ms, 100,000번 반복 72 ms).
+
 ## Rust 크레이트 (jsonv)
 
 `jsonv/`는 Go `encoding/json/jsontext`와 같은 판정으로 JSON을 읽고 쓰는 값 모델입니다. 중복 이름, 잘못된 UTF-8,
-외톨이 서로게이트, 제어 문자, 뒤따르는 값, 128단계를 넘는 중첩을 거부하고, 객체 멤버 순서와 숫자 표기를 보존합니다.
+외톨이 서로게이트, 제어 문자, 뒤따르는 값, 128단계를 넘는 중첩을 거부하고, 숫자 표기를 보존합니다. 객체 멤버는 JavaScript 속성 순서를 따라
+배열 색인 모양의 이름(`"0"`, `"10"`)을 수 크기 순으로 앞에 두고, 나머지 이름은 입력 순서를 지킵니다.
 iris-console gateway에서 옮겼고, `iris-client`는 serde로 디코딩하기 전에 이 파서로 본문을 검증합니다.
 
 ## Rust 크레이트 (iris-h3)
@@ -193,11 +206,13 @@ keep-alive 10초, idle 60초).
 | `runtime/httpserver.WithBodyReadTimeout` | `ServerOptions::body_read_timeout`. 기한이 지나면 본문 읽기가 `Kind::TimedOut`으로 실패합니다. |
 
 handler는 `http::Request<RequestBody>`를 받아 `http::Response<Bytes>`를 돌려주며, `RequestBody`는 `http_body::Body`입니다.
-응답에 `Content-Length`가 없으면 본문 길이로 채웁니다(1xx·204·304 제외). 요청 헤더 한도는 Go와 같은 1 MiB입니다.
+응답에 `Content-Length`가 없으면 본문 길이로 채웁니다(1xx·204·304 제외). 1xx·204·304 응답과 HEAD 요청의 응답에는
+handler가 본문을 돌려줘도 보내지 않으며, HEAD 응답의 `Content-Length`는 같은 본문의 길이입니다. 요청 헤더 한도는 Go와 같은 1 MiB입니다.
 `shutdown`이 끝나면 새 연결을 받지 않고 연결마다 GOAWAY를 보낸 뒤, 진행 중인 요청을 마치고 클라이언트가 연결을 닫기를
-`drain_timeout`까지 기다렸다가 남은 연결을 닫습니다. quic-go 클라이언트는 GOAWAY를 받으면 연결을 닫아 곧바로 끝나지만(측정 84 ms),
+`drain_timeout`까지 기다렸다가 남은 연결을 닫습니다. 닫은 뒤 상대가 종료 알림을 받도록 기다리는 시간도 최대 `drain_timeout`이므로,
+종료는 길게는 `drain_timeout`의 두 배가 걸립니다. quic-go 클라이언트는 GOAWAY를 받으면 연결을 닫아 곧바로 끝나지만(측정 84 ms),
 `iris_h3::Client`(h3 0.0.8)는 GOAWAY를 기록만 하고 연결을 닫지 않으므로, 이 클라이언트가 연결을 쥐고 있으면 종료가 `drain_timeout`만큼
-걸립니다(측정: `drain_timeout` 5초에서 5.08초). `drain_timeout`은 서비스 정지 제한 시간보다 짧게 잡습니다. 인증서는 `reload_interval`(기본 `DEFAULT_RELOAD_INTERVAL`, 30초)마다
+걸립니다(측정: `drain_timeout` 5초에서 5.08초). `drain_timeout`은 서비스 정지 제한 시간보다 짧게 잡습니다. 인증서는 `reload_interval`(Go 기본값은 `DEFAULT_RELOAD_INTERVAL`, 30초)마다
 다시 읽고, 읽기·해석·키 불일치에 실패하면 이전 인증서를 유지하며 같은 오류는 한 번만 경고합니다.
 
 Go 구현과 다른 점은 다음과 같습니다.
@@ -206,6 +221,10 @@ Go 구현과 다른 점은 다음과 같습니다.
 - 클라이언트 인증서(mTLS)와 시스템 신뢰 저장소 기본값은 옮기지 않았습니다. 지금 이를 쓰는 소비자가 없으며, CA는 호출자가 `parse_roots`로 넘깁니다.
 - 인증서 재적재는 TLS 핸드셰이크 안에서 하지 않고, `serve`가 항상 띄우는 재적재 작업이 맡습니다.
 - 호출별 `context`와 요청 전체 제한 시간은 없습니다. 호출자가 future를 drop하거나 `tokio::time::timeout`으로 감쌉니다.
+- `reload_interval`이 0이거나 `body_read_timeout`이 `Some(Duration::ZERO)`이면 `Server::bind`가 `Kind::Config`로 거절합니다. Go는 0 이하를
+  기본값(30초)과 제한 없음으로 읽으므로, 옮길 때 기본값은 `DEFAULT_RELOAD_INTERVAL`로, 제한 없음은 `None`으로 넘깁니다.
+- 요청한 쪽이 스트림을 끊거나 연결이 닫혀도 handler future는 취소되지 않고 끝까지 실행됩니다. 종료 중에는 `drain_timeout`이 지나면 중단됩니다.
+  quic-go는 이때 요청 `Context`를 취소하므로, 오래 걸리는 handler는 `tokio::time::timeout`으로 감쌉니다.
 
 ## Rust 크레이트 (healthprobe)
 
@@ -217,7 +236,8 @@ Go와 같은 점은 다음과 같습니다.
 
 - 인자 형식 `<url> [url...]`, `--api-key-env <env> <url> [url...]`, `--body <url>`, `--body-api-key-env <env> <url>`과 사용법 문구,
   종료 코드(성공 0, 실패 1, 사용법·빈 환경 변수 이름 2)가 같습니다.
-- 여러 URL은 동시에 확인하고, 첫 실패가 나머지를 취소합니다. 명령 전체는 4초 안에 끝나며, 응답 본문은 64 KiB까지 읽습니다.
+- 여러 URL은 동시에 확인하고, 첫 실패가 나머지를 취소합니다. 명령 전체는 4초 안에 끝나며(이름 풀이가 멈춰도 기다리지 않음), 응답 본문은 64 KiB까지 읽습니다.
+- `http` 대상의 호스트 이름이 여러 주소로 풀리면 차례로 접속을 시도합니다.
 - API 키는 `X-API-Key` 헤더로 보내고, `http`는 HTTP/1.1, `https`는 `iris-h3` 위의 HTTP/3로 확인합니다.
   `HEALTHCHECK_CA_CERT_FILE`과 `HEALTHCHECK_SERVER_NAME`의 뜻도 같습니다.
 - stderr 문구는 `check <url>: fetch URL: <url> status: 404`처럼 같은 형식이고, 전송 오류의 세부 문구만 Rust 오류 문구입니다.
@@ -263,6 +283,7 @@ Go 구현과 다른 점은 다음과 같습니다.
 - 설정 해석은 꺼낸 값을 다시 직렬화해 원본과 키 집합·객체와 배열 구분을 재귀로 비교하므로, 설정 형식은 `Deserialize`와 `Serialize`를 함께
   구현하고 `skip_serializing_if`를 쓰지 않습니다. `null`은 `Option` 필드만 받지만, `serde_json::Value` 필드는 `null`도 받습니다(Go의 `any`는 거부).
 - settings 안의 유한하지 않은 수(`1e400`)를 Go는 설정 해석 때, Rust는 프로필 적재 때 거부합니다.
+- 다시 직렬화한 배열의 항목 수가 원본과 다르면 거부합니다. `BTreeSet` 같은 집합 필드에서 같은 항목이 합쳐지는 경우이며, Go에는 집합 형식이 없습니다.
 - 등록은 `seal`이 `Registry`를 돌려주는 형태라 봉인 전 조회와 봉인 뒤 등록이 없습니다. `SettingsValidated`·`Runtime` 필드는 없고,
   큐 표본은 생성자로만 만들어 음수 깊이 같은 잘못된 값을 표현할 수 없습니다.
 
@@ -284,6 +305,9 @@ rusqlite 0.43.0 `bundled`의 SQLite 3.54.1로, Go 드라이버(ncruces go-sqlite
 오류로 되돌린 경우, `Expired`는 닫힘은 끝났지만 기한이 지나 되돌린 경우, `CommitUnknown`은 `COMMIT`이 실패해 결과를 모르는 경우입니다.
 기한은 관문 대기, SQLite 잠금 대기(busy timeout을 남은 시간으로 줄임), 닫힘 안의 문장 실행(진행 처리기로 중단)을 함께 묶고,
 쓰기가 끝나면 해제되어 다음 쓰기에 남지 않습니다. 기한이 이미 지났으면 Go처럼 닫힘을 부르지 않고 `NotStarted`로 끝납니다.
+기한 때문에 문장이 중단되면 SQLite가 트랜잭션을 되돌리고 그 문장은 `ErrorCode::OperationInterrupted` 오류를 냅니다. 닫힘이 이 오류를 돌려주면
+`Aborted(E)`로, 오류를 삼키고 `Ok`를 돌려주면 `Expired`로 끝납니다. 중단 뒤 닫힘이 실행한 문장은 커밋되지 않습니다(닫힘이 끝날 때까지 커밋 훅이 커밋을 거부).
+`Db::close`는 백그라운드 정비를 멈추고(관문을 기다리던 정비는 버림) 우선 관문을 얻은 뒤 닫습니다. `close` future를 중간에 버려도 닫기는 별도 작업에서 끝까지 진행됩니다.
 
 Go와 같은 점은 다음과 같습니다. 같은 파일을 Go와 Rust가 번갈아 열어 아래 동작이 같음을 확인했습니다.
 
@@ -300,6 +324,7 @@ Go 구현과 다른 점은 다음과 같습니다.
   Go `LoadMigrations`가 디렉터리 순서로 보장하던 조건입니다.
 - 닫힘이 끝난 뒤 기한이 지난 쓰기를 Go는 커밋 실패(`ErrCommit`)로 알리지만, Rust는 되돌린 뒤 `Expired`로 알립니다. 쓰기 future를
   중간에 버리면 관문 대기 중에는 시작하지 않고, 실행 중에는 끝까지 실행되며 호출자는 결과를 받지 못합니다. 결과가 필요하면 기한을 씁니다.
+- `close`를 두 번 부르면 두 번째는 `Error::Closed`를 돌려줍니다. Go는 첫 번째 결과를 다시 돌려줍니다.
 - busy timeout은 1 ms 이상 `i32::MAX` 밀리초 이하만 받습니다. Go는 더 긴 값을 옵션에서 받은 뒤 쓰기 연결 설정 확인에서 실패합니다.
 - 모든 연결이 큰따옴표 문자열 리터럴을 거부합니다. Go 드라이버 빌드(`SQLITE_DQS=0`)와 같은 동작을 연결 설정으로 맞췄습니다.
 - 엔진 빌드 옵션이 다릅니다. Go 빌드에만 수학 함수, `generate_series`, `decimal`·`ieee754`·`uuid`·`regexp`·`base64` 함수와
@@ -318,7 +343,7 @@ Go 구현과 다른 점은 다음과 같습니다.
 `RetryOptions`는 `max_attempts`, `base_delay`, `max_delay`, `jitter`, `should_retry`, `delay_override`, `on_retry`를 받습니다.
 대기 시간은 시도마다 두 배로 늘고, 덮어쓰기를 적용한 뒤 `max_delay`로 자릅니다. `on_retry`는 실패한 시도 번호(1부터)와 오류, 대기 시간을 받습니다.
 jitter는 상한을 적용한 뒤 `[0, jitter)` 범위에서 더하므로 결과가 `max_interval`을 넘을 수 있고, 최댓값에서 포화합니다.
-대기는 `tokio::time::sleep`이고 취소는 future를 drop해 이뤄집니다. 대기 계산 504가지, 재시도 사례 192가지(시도 횟수, 성공 시점,
+대기는 `tokio::time::sleep`이고 취소는 future를 drop해 이뤄집니다. 대기가 0이면 Go처럼 타이머 없이 곧바로 다시 시도합니다. 대기 계산 504가지, 재시도 사례 192가지(시도 횟수, 성공 시점,
 `should_retry` 거절, 덮어쓰기, 상한), jitter 범위 5가지를 Go 구현과 대조해 모두 같았습니다.
 
 Go 구현과 다른 점은 다음과 같습니다.
@@ -356,6 +381,7 @@ Go 구현과 다른 점은 다음과 같습니다.
 
 `Env::from_process`는 dotenv 없이 프로세스 환경만 담고, `Env::from_vars`는 주어진 쌍으로 만듭니다. dotenv는 이미 있는 키를 덮지 않으며,
 앞 줄이 정한 키도 덮지 않습니다. 줄 형식(`export ` 접두사, 바깥 따옴표 한 겹, 64 KiB 줄 한도), 활성화 키, 없는 파일과 디렉터리 처리는 Go와 같습니다.
+파일은 줄 단위로 읽으므로 `/dev/zero`처럼 끝나지 않는 파일도 첫 64 KiB 줄에서 멈춥니다.
 비밀 파일은 Go처럼 symlink, 정규 파일이 아닌 것, 소유자 읽기가 없거나 그룹 쓰기·실행·다른 사용자 권한이 있는 것, 빈 내용을 거부하고,
 열기 전후의 파일이 같은지 확인하며, 오류에 값을 넣지 않습니다. 값 29가지, 비밀 파일 17가지, dotenv 17가지를 Go 구현과 대조했고,
 아래 차이 말고는 같았습니다.

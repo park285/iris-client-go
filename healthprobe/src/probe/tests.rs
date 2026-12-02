@@ -1,4 +1,4 @@
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -32,9 +32,11 @@ fn response(status: &str, body: &[u8]) -> Vec<u8> {
 }
 
 async fn serve_once(reply: Vec<u8>) -> (String, JoinHandle<String>) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .expect("listen");
+    serve_once_on(Ipv4Addr::LOCALHOST.into(), reply).await
+}
+
+async fn serve_once_on(ip: IpAddr, reply: Vec<u8>) -> (String, JoinHandle<String>) {
+    let listener = TcpListener::bind((ip, 0)).await.expect("listen");
     let address = listener.local_addr().expect("address");
     let task = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.expect("accept");
@@ -74,6 +76,22 @@ async fn http_targets_return_success_bodies_and_send_the_api_key() {
     );
     assert!(request.contains("x-api-key: probe-secret\r\n"), "{request}");
     assert!(request.contains(&format!("host: {host}\r\n")), "{request}");
+}
+
+#[tokio::test]
+async fn http_targets_try_every_resolved_address() {
+    let (base, server) = serve_once_on(Ipv6Addr::LOCALHOST.into(), response("200 OK", b"ok")).await;
+    let port = base.rsplit(':').next().expect("port");
+    let body = fetch(
+        &format!("http://localhost:{port}/ready"),
+        None,
+        &plain(),
+        soon(),
+    )
+    .await
+    .expect("body");
+    assert_eq!(body, Bytes::from_static(b"ok"));
+    server.await.expect("server");
 }
 
 #[tokio::test]

@@ -106,7 +106,11 @@ async fn run(inner: Weak<Inner>, stop: Arc<Notify>, mut timers: Vec<Timer>) {
             .filter(|timer| timer.next.is_some_and(|next| next <= now))
         {
             timer.next = now.checked_add(timer.every);
-            maintain(&inner, timer.job).await;
+            tokio::select! {
+                biased;
+                () = stop.notified() => return,
+                () = maintain(&inner, timer.job) => {}
+            }
         }
     }
 }

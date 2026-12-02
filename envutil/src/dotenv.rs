@@ -1,5 +1,5 @@
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use crate::env::Env;
@@ -27,21 +27,37 @@ pub fn apply(env: &mut Env, options: DotenvOptions<'_>) -> Result<(), Error> {
         Some(key) => env.string(key, DEFAULT_PATH)?,
         None => DEFAULT_PATH.to_owned(),
     };
-    let Some(text) = read(Path::new(&path))? else {
+    let Some(file) = open(Path::new(&path))? else {
         return Ok(());
     };
-    for line in text.split('\n') {
-        if line.len() >= MAX_LINE_BYTES {
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = reader
+            .by_ref()
+            .take(MAX_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|error| Error::io(format!("envutil: read dotenv file {path}"), error))?;
+        if read == 0 {
+            return Ok(());
+        }
+        let body = line.strip_suffix(b"\n").unwrap_or(&line);
+        if body.len() >= MAX_LINE_BYTES {
             return Err(Error::new(format!(
                 "envutil: dotenv line is longer than {MAX_LINE_BYTES} bytes path={path}"
             )));
         }
-        apply_line(env, line, &path)?;
+        let text = std::str::from_utf8(body).map_err(|_| {
+            Error::new(format!(
+                "envutil: dotenv file is not valid UTF-8 path={path}"
+            ))
+        })?;
+        apply_line(env, text, &path)?;
     }
-    Ok(())
 }
 
-fn read(path: &Path) -> Result<Option<String>, Error> {
+fn open(path: &Path) -> Result<Option<File>, Error> {
     let shown = path.display();
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -58,13 +74,9 @@ fn read(path: &Path) -> Result<Option<String>, Error> {
             "envutil: dotenv path is directory path={shown}"
         )));
     }
-    let bytes = fs::read(path)
-        .map_err(|error| Error::io(format!("envutil: open dotenv file {shown}"), error))?;
-    String::from_utf8(bytes).map(Some).map_err(|_| {
-        Error::new(format!(
-            "envutil: dotenv file is not valid UTF-8 path={shown}"
-        ))
-    })
+    File::open(path)
+        .map(Some)
+        .map_err(|error| Error::io(format!("envutil: open dotenv file {shown}"), error))
 }
 
 fn apply_line(env: &mut Env, line: &str, path: &str) -> Result<(), Error> {

@@ -19,7 +19,9 @@ pub fn render(input: &str) -> String {
     let protected = protect_code_ranges(&neutral, &mut code, glyphs.sentinel);
     let source = escape_date_list_markers(&protected.text, &protected.containers);
     let normalized = normalize(&source, glyphs);
-    let body = Document::new(&normalized, &source, &mut code, glyphs).render();
+    let Some(body) = Document::new(&normalized, &source, &mut code, glyphs).render() else {
+        return input.to_owned();
+    };
     literal.restore(&code.restore(cleanup_spacing(&body).trim()))
 }
 

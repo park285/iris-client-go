@@ -9,6 +9,7 @@ use crate::store::Store;
 pub const MAX_TABLE_COLUMNS: usize = 32;
 pub const MAX_TABLE_ROWS: usize = 200;
 pub const MAX_TABLE_OUTPUT_LINES: usize = 4000;
+pub const MAX_NESTING: usize = 128;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
@@ -101,9 +102,9 @@ impl<'a> Document<'a> {
         }
     }
 
-    pub(crate) fn render(&mut self) -> String {
-        let root = build(&self.normalized.text);
-        self.blocks(&root, 0)
+    pub(crate) fn render(&mut self) -> Option<String> {
+        let root = build(&self.normalized.text)?;
+        Some(self.blocks(&root, 0))
     }
 
     fn blocks(&mut self, parent: &Node, level: usize) -> String {
@@ -555,11 +556,26 @@ fn script_text(value: &str, name: &str) -> String {
 
 fn eq_fold(left: &str, right: &str) -> bool {
     left.chars()
-        .flat_map(char::to_lowercase)
-        .eq(right.chars().flat_map(char::to_lowercase))
+        .map(simple_fold)
+        .eq(right.chars().map(simple_fold))
 }
 
-fn build(text: &str) -> Node {
+fn simple_fold(ch: char) -> char {
+    if matches!(ch, '\u{130}' | '\u{131}') {
+        return ch;
+    }
+    single(ch.to_uppercase()).map_or_else(
+        || single(ch.to_lowercase()).unwrap_or(ch),
+        |upper| single(upper.to_lowercase()).unwrap_or(upper),
+    )
+}
+
+fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    let first = chars.next()?;
+    chars.next().is_none().then_some(first)
+}
+
+fn build(text: &str) -> Option<Node> {
     let mut stack = vec![Node::new(Kind::Root, 0..text.len())];
     for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
         match event {
@@ -567,11 +583,14 @@ fn build(text: &str) -> Node {
             Event::End(_) => close(&mut stack),
             event => leaf(&mut stack, event, range),
         }
+        if stack.len() > MAX_NESTING {
+            return None;
+        }
     }
     while stack.len() > 1 {
         pop(&mut stack);
     }
-    stack.pop().unwrap_or_else(|| Node::new(Kind::Root, 0..0))
+    stack.pop()
 }
 
 fn start_kind(tag: Tag<'_>) -> Kind {

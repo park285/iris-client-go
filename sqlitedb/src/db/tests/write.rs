@@ -185,6 +185,23 @@ async fn write_interrupts_statements_past_the_deadline() {
 }
 
 #[tokio::test]
+async fn statements_after_an_interrupt_do_not_commit() {
+    let dir = TempDir::new().expect("dir");
+    let db = open(&options(&dir)).await;
+    exec(&db, "CREATE TABLE t (v INTEGER) STRICT").await;
+    let written = db
+        .write(within(Duration::from_millis(100)), |transaction| {
+            let interrupted = transaction.execute(ENDLESS_INSERT, []).is_err();
+            let late = transaction.execute("INSERT INTO t VALUES (-1)", []).is_ok();
+            Ok::<_, &str>((interrupted, late))
+        })
+        .await;
+    assert!(matches!(written, Err(WriteError::Expired)), "{written:?}");
+    assert_eq!(count(&db, "t").await, 0);
+    db.close().await.expect("close");
+}
+
+#[tokio::test]
 async fn a_deadline_ends_with_its_write() {
     let dir = TempDir::new().expect("dir");
     let db = open(&options(&dir)).await;

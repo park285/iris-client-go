@@ -217,6 +217,10 @@ impl Budget {
     }
 
     fn arm(&self, connection: &mut Connection) -> Result<(), Error> {
+        let applying = Arc::clone(&self.running);
+        connection
+            .commit_hook(Some(move || applying.load(Ordering::Acquire)))
+            .map_err(Error::sqlite("refuse commits inside the write"))?;
         let Some(deadline) = self.deadline else {
             return Ok(());
         };
@@ -239,6 +243,9 @@ impl Budget {
     }
 
     fn disarm(&self, connection: &mut Connection) -> Result<(), Error> {
+        connection
+            .commit_hook(None::<fn() -> bool>)
+            .map_err(Error::sqlite("allow commits again"))?;
         if self.deadline.is_none() {
             return Ok(());
         }

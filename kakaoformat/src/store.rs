@@ -25,15 +25,13 @@ impl Store {
         let mut next = 0;
         while let Some(offset) = text[next..].find(self.sentinel) {
             let start = next + offset;
-            match self.matched(text, start) {
-                Some((index, end)) => {
-                    output.push_str(&text[last..start]);
-                    output.push_str(&self.values[index]);
-                    last = end;
-                    next = end;
-                }
-                None => next = start + self.sentinel.len_utf8(),
+            let (end, own) = self.token_at(text, start);
+            if let Some(index) = own {
+                output.push_str(&text[last..start]);
+                output.push_str(&self.values[index]);
+                last = end;
             }
+            next = end;
         }
         output.push_str(&text[last..]);
         output
@@ -43,32 +41,32 @@ impl Store {
         let mut next = 0;
         while let Some(offset) = text[next..].find(self.sentinel) {
             let start = next + offset;
-            let Some((index, end)) = self.matched(text, start) else {
-                next = start + self.sentinel.len_utf8();
-                continue;
-            };
-            self.values[index] = indent_after_first(&self.values[index], prefix);
+            let (end, own) = self.token_at(text, start);
+            if let Some(index) = own {
+                self.values[index] = indent_after_first(&self.values[index], prefix);
+            }
             next = end;
         }
     }
 
-    fn matched(&self, text: &str, start: usize) -> Option<(usize, usize)> {
-        let digits = text[start + self.sentinel.len_utf8()..].strip_prefix(self.kind)?;
-        let mut index = 0_usize;
-        let mut width = 0;
-        for byte in digits.bytes().take_while(u8::is_ascii_digit) {
-            index = index * 10 + usize::from(byte - b'0');
-            width += 1;
-            if index >= self.values.len() {
-                return None;
-            }
+    fn token_at(&self, text: &str, start: usize) -> (usize, Option<usize>) {
+        let open = start + self.sentinel.len_utf8();
+        let rest = &text[open..];
+        let kind = rest.bytes().take_while(u8::is_ascii_uppercase).count();
+        let digits = &rest[kind..];
+        let width = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if kind == 0 || width == 0 || !digits[width..].starts_with(self.sentinel) {
+            return (open, None);
         }
-        let closed = digits[width..].starts_with(self.sentinel);
-        if width == 0 || !closed || (width > 1 && digits.starts_with('0')) {
-            return None;
+        let end = open + kind + width + self.sentinel.len_utf8();
+        if &rest[..kind] != self.kind {
+            return (end, None);
         }
-        let end = start + 2 * self.sentinel.len_utf8() + self.kind.len() + width;
-        Some((index, end))
+        let index = (width == 1 || !digits.starts_with('0'))
+            .then(|| digits[..width].parse::<usize>().ok())
+            .flatten()
+            .filter(|&index| index < self.values.len());
+        (if index.is_some() { end } else { open }, index)
     }
 
     fn token(&self, index: usize) -> String {

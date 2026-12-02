@@ -108,7 +108,7 @@ fn a_bare_store_trusts_only_webpki_chains() {
     let (pem, der) = issued(&leaf_params("127.0.0.1"));
     let store = Arc::clone(&parse_roots(pem.as_bytes()).expect("roots").store);
     let roots = Roots::from(store);
-    assert_eq!(roots.len(), 0);
+    assert_eq!(roots.len(), 1);
     assert_eq!(
         rejected(verify_with(&roots, &der, "127.0.0.1").expect_err("leaf only in store")),
         CertificateError::UnknownIssuer

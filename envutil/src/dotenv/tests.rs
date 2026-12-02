@@ -130,3 +130,17 @@ fn unusable_content_is_refused() {
         ]
     );
 }
+
+#[test]
+fn an_endless_file_stops_at_the_first_long_line() {
+    let mut env = Env::from_vars(vec![(PATH_KEY, "/dev/zero")]);
+    let options = DotenvOptions {
+        enable_key: None,
+        path_key: Some(PATH_KEY),
+    };
+    let error = apply(&mut env, options).map_err(|error| error.to_string());
+    assert_eq!(
+        error,
+        Err("envutil: dotenv line is longer than 65536 bytes path=/dev/zero".to_owned())
+    );
+}

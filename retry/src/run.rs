@@ -72,6 +72,8 @@ where
         if let Some(on_retry) = options.on_retry {
             on_retry(failed, &error, delay);
         }
-        tokio::time::sleep(delay).await;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
     }
 }

@@ -40,10 +40,7 @@ pub async fn get(
 ) -> Result<(StatusCode, Bytes), String> {
     let message = request(target, key)?;
     let failed = |error: &dyn std::fmt::Display| request_error(target, error);
-    let address = iris_h3::resolve(&target.host, target.port, target.ipv6)
-        .await
-        .map_err(|error| failed(&error))?;
-    let stream = TcpStream::connect(address)
+    let stream = TcpStream::connect((target.host.as_str(), target.port))
         .await
         .map_err(|error| failed(&error))?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))

@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use super::{count, exec, hold_snapshot, open, options, query};
@@ -9,7 +10,7 @@ use crate::db::OPTIMIZE_SQL;
 use crate::gate::Priority;
 use crate::maintenance::OPTIMIZE_INTERVAL;
 use crate::writer::Writer;
-use crate::{Db, Migration, Options};
+use crate::{Db, Error, Migration, Options, WriteError, WriteOptions};
 
 const TABLE: &str = "CREATE TABLE t (id INTEGER PRIMARY KEY, v INTEGER NOT NULL) STRICT;
 CREATE INDEX t_v ON t (v);";
@@ -141,4 +142,55 @@ async fn maintenance_analyzes_tables_hourly() {
     tokio::time::sleep(OPTIMIZE_INTERVAL + Duration::from_secs(1)).await;
     assert_eq!(analyzed_rows(&db).await, 100);
     db.close().await.expect("close");
+}
+
+type Written = tokio::task::JoinHandle<Result<(), WriteError<rusqlite::Error>>>;
+
+fn spawn_write(db: &Arc<Db>, value: i64, entered: Option<oneshot::Sender<()>>) -> Written {
+    let db = Arc::clone(db);
+    tokio::spawn(async move {
+        db.write(WriteOptions::default(), move |transaction| {
+            if let Some(entered) = entered {
+                entered.send(()).expect("entered");
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            transaction.execute("INSERT INTO t (v) VALUES (?1)", [value])?;
+            Ok(())
+        })
+        .await
+    })
+}
+
+async fn waiting(db: &Db, waiters: usize) {
+    while db.inner.gate.waiting() < waiters {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn close_skips_maintenance_queued_behind_writes() {
+    let dir = TempDir::new().expect("dir");
+    let options = Options {
+        checkpoint_interval: Duration::from_millis(100),
+        ..options(&dir)
+    };
+    let db = Arc::new(open(&options).await);
+    exec(&db, TABLE).await;
+    let (entered, started) = oneshot::channel();
+    let holder = spawn_write(&db, 0, Some(entered));
+    started.await.expect("started");
+    let queued: Vec<_> = (1..=3).map(|value| spawn_write(&db, value, None)).collect();
+    waiting(&db, 4).await;
+    db.close().await.expect("close");
+    let mut refused = 0;
+    for write in queued {
+        refused += usize::from(matches!(
+            write.await.expect("queued write"),
+            Err(WriteError::NotStarted(Error::Closed))
+        ));
+    }
+    holder.await.expect("holder").expect("held write");
+    let reopened = open(&options).await;
+    assert_eq!((refused, count(&reopened, "t").await), (3, 1));
+    reopened.close().await.expect("close reopened");
 }

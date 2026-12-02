@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 use super::render;
-use crate::document::{MAX_TABLE_COLUMNS, MAX_TABLE_OUTPUT_LINES, MAX_TABLE_ROWS};
+use crate::document::{MAX_NESTING, MAX_TABLE_COLUMNS, MAX_TABLE_OUTPUT_LINES, MAX_TABLE_ROWS};
 use crate::{code_ranges, escape_markdown};
 
 #[derive(Deserialize)]
@@ -192,6 +192,11 @@ fn large_inputs_render_in_bounded_time() {
             "- 굵게 항목 기울임\n- 굵게 항목 기울임",
         ),
         ("a\rb *c* ".repeat(20_000), "a\rb c a\rb c a\rb c"),
+        (
+            "http://a ".to_owned() + &"~~a ".repeat(15_000),
+            "http://a ~~a ~~a",
+        ),
+        ("~~a ".repeat(100_000), "~~a ~~a ~~a"),
     ];
     for (input, prefix) in shapes {
         let started = Instant::now();
@@ -203,6 +208,65 @@ fn large_inputs_render_in_bounded_time() {
         );
         assert!(output.starts_with(prefix), "{:?}", &output[..60]);
     }
+}
+
+#[test]
+fn literal_markers_next_to_code_text_survive() {
+    let cases = ["`x` *\u{200b}CODE0*\u{200b}", "`x` *\u{200b}CODE0`y`"].map(render);
+    assert_eq!(
+        cases,
+        [
+            "x *\u{200b}CODE0*\u{200b}".to_owned(),
+            "x *\u{200b}CODE0y".to_owned(),
+        ]
+    );
+}
+
+fn nested(depth: usize) -> [String; 4] {
+    [
+        ">".repeat(depth) + "a",
+        "- ".repeat(depth) + "a",
+        "*".repeat(depth) + "a" + &"*".repeat(depth),
+        "![".repeat(depth) + "a" + &"](x)".repeat(depth),
+    ]
+}
+
+#[test]
+fn nesting_beyond_the_limit_stays_unrendered() {
+    let rendered = std::thread::Builder::new()
+        .stack_size(256 << 10)
+        .spawn(|| {
+            let shallow = nested(MAX_NESTING / 2 - 2).map(|input| render(&input) != input);
+            let deep = nested(20_000).map(|input| render(&input) == input);
+            (shallow, deep)
+        })
+        .expect("spawn")
+        .join()
+        .expect("render");
+    assert_eq!(rendered, ([true; 4], [true; 4]));
+}
+
+#[test]
+fn link_labels_fold_case_like_go() {
+    let labels = [
+        "[µ](μ)",
+        "[ſ](s)",
+        "[ς](σ)",
+        "[İ](i\u{307})",
+        "[ı](i)",
+        "[\u{212a}](k)",
+        "[ᾳ](ᾼ)",
+        "[ß](ẞ)",
+        "[ß](ss)",
+        "[ǅ](ǆ)",
+    ]
+    .map(|input| !render(input).contains("( "));
+    assert_eq!(
+        labels,
+        [
+            true, true, true, false, false, true, true, true, false, true
+        ]
+    );
 }
 
 #[test]

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::CONTENT_LENGTH;
-use http::{HeaderValue, StatusCode};
+use http::{HeaderValue, Method, StatusCode};
 use quinn::crypto::rustls::QuicServerConfig;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -62,6 +62,19 @@ fn server_config(certificates: Arc<Certificates>) -> Result<quinn::ServerConfig,
 
 impl Server {
     pub fn bind(options: &ServerOptions) -> Result<Self, Error> {
+        if options.reload_interval.is_zero() {
+            return Err(config_error(
+                "h3 certificate reload interval must be positive",
+            ));
+        }
+        if options
+            .body_read_timeout
+            .is_some_and(|limit| limit.is_zero())
+        {
+            return Err(config_error(
+                "h3 body read timeout must be positive; use None to disable it",
+            ));
+        }
         let certificates = Arc::new(Certificates::load(&options.cert_file, &options.key_file)?);
         let config = server_config(Arc::clone(&certificates))?;
         let endpoint = quinn::Endpoint::server(config, options.address)
@@ -211,15 +224,10 @@ where
             return;
         };
         let (mut sender, receiver) = stream.split();
+        let head_only = head.method() == Method::HEAD;
         let body = RequestBody::new(receiver, self.body_read_timeout);
         let response = (self.handler)(head.map(|()| body)).await;
-        let (mut parts, payload) = response.into_parts();
-        if carries_body(parts.status) {
-            parts
-                .headers
-                .entry(CONTENT_LENGTH)
-                .or_insert_with(|| HeaderValue::from(payload.len()));
-        }
+        let (parts, payload) = framed(response, head_only);
         if sender
             .send_response(http::Response::from_parts(parts, ()))
             .await
@@ -232,6 +240,21 @@ where
         }
         let _ = sender.finish().await;
     }
+}
+
+fn framed(response: http::Response<Bytes>, head_only: bool) -> (http::response::Parts, Bytes) {
+    let (mut parts, payload) = response.into_parts();
+    if !carries_body(parts.status) {
+        return (parts, Bytes::new());
+    }
+    parts
+        .headers
+        .entry(CONTENT_LENGTH)
+        .or_insert_with(|| HeaderValue::from(payload.len()));
+    if head_only {
+        return (parts, Bytes::new());
+    }
+    (parts, payload)
 }
 
 fn carries_body(status: StatusCode) -> bool {

@@ -895,7 +895,7 @@ fn forcing_edits(
         if run.quoted {
             edits.push(Edit::Insert(run.range.start, glyphs.stand_in.to_string()));
         }
-        if escape_run(run) || unmatched.contains(&index) {
+        if escape_run(run) || unmatched[index] {
             edits.extend(run.range.clone().map(Edit::Escape));
         } else if run.byte == b'*' && run.forced_close() {
             if delimiter(run.range.start.checked_sub(1)) {
@@ -920,9 +920,9 @@ fn forcing_edits(
     edits
 }
 
-fn unmatched_tildes(runs: &[&Run]) -> Vec<usize> {
+fn unmatched_tildes(runs: &[&Run]) -> Vec<bool> {
     let mut openers = Vec::new();
-    let mut unmatched = Vec::new();
+    let mut unmatched = vec![false; runs.len()];
     for (index, run) in runs.iter().enumerate() {
         if run.byte != b'~' || !run.tilde_delimiter() {
             continue;
@@ -934,10 +934,12 @@ fn unmatched_tildes(runs: &[&Run]) -> Vec<usize> {
         if flanking.open {
             openers.push(index);
         } else {
-            unmatched.push(index);
+            unmatched[index] = true;
         }
     }
-    unmatched.extend(openers);
+    for index in openers {
+        unmatched[index] = true;
+    }
     unmatched
 }
 
@@ -1045,14 +1047,17 @@ fn closed_tilde(source: &str, run: &Run) -> bool {
         return false;
     }
     let bytes = source.as_bytes();
-    let line_end = source[run.range.end..]
-        .find('\n')
-        .map_or(source.len(), |offset| run.range.end + offset);
     let mut scan = run.range.end;
-    while let Some(offset) = bytes[scan..line_end].iter().position(|&byte| byte == b'~') {
+    while let Some(offset) = bytes[scan..]
+        .iter()
+        .position(|&byte| matches!(byte, b'~' | b'\n'))
+    {
         let index = scan + offset;
+        if bytes[index] == b'\n' {
+            return false;
+        }
         let end = index
-            + bytes[index..line_end]
+            + bytes[index..]
                 .iter()
                 .take_while(|&&byte| byte == b'~')
                 .count();
@@ -1060,14 +1065,20 @@ fn closed_tilde(source: &str, run: &Run) -> bool {
         if end - index > run.len() {
             return false;
         }
-        if matches!(bytes[index - 1], b' ' | b'\t' | b'\\') {
-            continue;
+        match bytes[index - 1] {
+            b'\\' if end - index == 1 && escapes_next(bytes, run.range.end, index) => continue,
+            b' ' | b'\t' | b'\\' => return false,
+            _ => {}
         }
         let before = source[..index].chars().next_back().unwrap_or(' ');
-        let after = source[end..line_end].chars().next().unwrap_or(' ');
+        let after = source[end..]
+            .chars()
+            .next()
+            .filter(|&ch| ch != '\n')
+            .unwrap_or(' ');
         let closer = Flanking::new(b'~', before, after);
         if !closer.close {
-            continue;
+            return false;
         }
         let rule_of_three = (run.can_close() || closer.open)
             && (run.len() + end - index).is_multiple_of(3)
@@ -1077,6 +1088,15 @@ fn closed_tilde(source: &str, run: &Run) -> bool {
             && plain_inline(&bytes[run.range.end..index]);
     }
     false
+}
+
+fn escapes_next(bytes: &[u8], from: usize, index: usize) -> bool {
+    let slashes = bytes[from..index]
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte == b'\\')
+        .count();
+    slashes % 2 == 1
 }
 
 fn plain_inline(inner: &[u8]) -> bool {

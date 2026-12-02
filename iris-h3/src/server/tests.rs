@@ -120,6 +120,67 @@ async fn requests_and_responses_round_trip() {
     running.serving.await.expect("serve");
 }
 
+async fn bodiless(request: http::Request<RequestBody>) -> http::Response<Bytes> {
+    match request.uri().path() {
+        "/no-content" => reply(StatusCode::NO_CONTENT, "dropped"),
+        "/not-modified" => reply(StatusCode::NOT_MODIFIED, "dropped"),
+        _ => reply(StatusCode::OK, "dropped"),
+    }
+}
+
+#[tokio::test]
+async fn responses_that_forbid_a_body_send_none() {
+    let identity = pair();
+    let running = start(&identity, bodiless);
+    let client = client(&identity.authority, running.address);
+    let mut head = post(running.address, "/head");
+    *head.method_mut() = http::Method::HEAD;
+    let mut bodies = Vec::new();
+    for request in [
+        head,
+        post(running.address, "/no-content"),
+        post(running.address, "/not-modified"),
+    ] {
+        let response = client.send(&request, &[]).await.expect("response");
+        let length = response.head.headers.get(CONTENT_LENGTH).cloned();
+        bodies.push((response.head.status, length, read_all(response.body).await));
+    }
+    assert_eq!(
+        bodies,
+        [
+            (
+                StatusCode::OK,
+                Some(HeaderValue::from_static("7")),
+                Vec::new()
+            ),
+            (StatusCode::NO_CONTENT, None, Vec::new()),
+            (StatusCode::NOT_MODIFIED, None, Vec::new()),
+        ]
+    );
+    let _ = running.stop.send(());
+    running.serving.await.expect("serve");
+}
+
+#[test]
+fn zero_intervals_are_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let identity = pair();
+    files(directory.path()).write(&identity.certificate, &identity.key);
+    let base = options(directory.path());
+    let refused = [
+        ServerOptions {
+            reload_interval: Duration::ZERO,
+            ..options(directory.path())
+        },
+        ServerOptions {
+            body_read_timeout: Some(Duration::ZERO),
+            ..base
+        },
+    ]
+    .map(|options| Server::bind(&options).err().map(|error| error.kind()));
+    assert_eq!(refused, [Some(Kind::Config), Some(Kind::Config)]);
+}
+
 #[tokio::test]
 async fn a_leaf_listed_as_its_own_root_is_trusted_for_an_ip_name() {
     let identity = pair_for("127.0.0.1");

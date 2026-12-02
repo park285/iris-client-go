@@ -40,5 +40,6 @@ pub fn run_main(args: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write)
         }
     };
     let outcome = runtime.block_on(cli::execute(args, &env, fetch));
+    runtime.shutdown_background();
     cli::report(outcome, stdout, stderr)
 }
