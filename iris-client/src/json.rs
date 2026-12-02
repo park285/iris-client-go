@@ -1,3 +1,4 @@
+mod objects;
 #[cfg(test)]
 mod tests;
 
@@ -6,7 +7,10 @@ use serde::{Deserialize, Deserializer};
 
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
     validate(bytes).map_err(serde_json::Error::custom)?;
-    serde_json::from_slice(bytes)
+    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+    let value = T::deserialize(objects::Objects(&mut deserializer))?;
+    deserializer.end()?;
+    Ok(value)
 }
 
 fn validate(bytes: &[u8]) -> Result<(), jsonv::Invalid> {
