@@ -314,3 +314,27 @@ async fn new_connections_use_a_reloaded_certificate() {
     let _ = running.stop.send(());
     running.serving.await.expect("serve");
 }
+
+async fn early(_request: http::Request<RequestBody>) -> http::Response<Bytes> {
+    reply(StatusCode::OK, "early")
+}
+
+#[tokio::test]
+async fn a_complete_response_survives_the_server_ending_the_request_early() {
+    let identity = pair();
+    let running = start(&identity, early);
+    let client = client(&identity.authority, running.address);
+    let body: Vec<Bytes> = (0..256)
+        .map(|_| Bytes::from(vec![b'x'; 16 * 1024]))
+        .collect();
+    for _ in 0..20 {
+        let response = client
+            .send(&post(running.address, "/early"), &body)
+            .await
+            .expect("response");
+        assert_eq!(response.head.status, StatusCode::OK);
+        assert_eq!(read_all(response.body).await, b"early");
+    }
+    let _ = running.stop.send(());
+    running.serving.await.expect("serve");
+}

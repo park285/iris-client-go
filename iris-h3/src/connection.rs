@@ -218,10 +218,17 @@ impl Connection {
         let mut sender = self.sender.clone();
         let fail = |error: StreamError| stream_error(&error);
         let mut stream = sender.send_request(request).await.map_err(fail)?;
-        for chunk in body {
-            stream.send_data(chunk.clone()).await.map_err(fail)?;
+        let uploaded = async {
+            for chunk in body {
+                stream.send_data(chunk.clone()).await?;
+            }
+            stream.finish().await
         }
-        stream.finish().await.map_err(fail)?;
+        .await;
+        match uploaded {
+            Ok(()) | Err(StreamError::RemoteTerminate { .. }) => {}
+            Err(error) => return Err(fail(error)),
+        }
         let head = loop {
             let response = stream.recv_response().await.map_err(fail)?;
             if !response.status().is_informational() {

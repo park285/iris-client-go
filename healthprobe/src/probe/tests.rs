@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -6,7 +6,7 @@ use http::{HeaderValue, StatusCode};
 use iris_h3::{RequestBody, Server, ServerOptions};
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -78,9 +78,29 @@ async fn http_targets_return_success_bodies_and_send_the_api_key() {
     assert!(request.contains(&format!("host: {host}\r\n")), "{request}");
 }
 
+async fn last_reachable(resolved: &[SocketAddr]) -> IpAddr {
+    for address in resolved.iter().rev() {
+        let Ok(listener) = TcpListener::bind((address.ip(), 0)).await else {
+            continue;
+        };
+        let Ok(local) = listener.local_addr() else {
+            continue;
+        };
+        if TcpStream::connect(local).await.is_ok() {
+            return address.ip();
+        }
+    }
+    panic!("no resolved localhost address accepts connections: {resolved:?}");
+}
+
 #[tokio::test]
 async fn http_targets_try_every_resolved_address() {
-    let (base, server) = serve_once_on(Ipv6Addr::LOCALHOST.into(), response("200 OK", b"ok")).await;
+    let resolved: Vec<SocketAddr> = tokio::net::lookup_host(("localhost", 0))
+        .await
+        .expect("resolve localhost")
+        .collect();
+    let last = last_reachable(&resolved).await;
+    let (base, server) = serve_once_on(last, response("200 OK", b"ok")).await;
     let port = base.rsplit(':').next().expect("port");
     let body = fetch(
         &format!("http://localhost:{port}/ready"),

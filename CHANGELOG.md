@@ -7,6 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **iris-h3 요청 조기 종료 처리:** 서버가 요청 본문을 다 받기 전에 응답하고 요청 스트림을 멈추면, 클라이언트는 본문 전송을 멈추고 이미 온 응답을 그대로 돌려줍니다(RFC 9114 §4.1). 전에는 `Remote reset` 오류로 완성된 응답을 버렸습니다. 서버는 읽지 않은 요청 본문을 `H3_NO_ERROR`로 멈춥니다. 잠금 파일의 yank된 `pin-project-lite` 0.2.18을 0.2.19로 올렸습니다. `healthprobe`의 주소 재시도 시험은 IPv6 루프백이 없는 호스트에서도 접속을 받는 마지막 풀이 주소에 서버를 띄웁니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust workercontract 프로필 조회 함수 공개:** `load_profile_from(identity, lookup)`과 `ProfileLookup`을 공개했습니다. 프로세스 환경을 바꾸지 않는 `envutil::Env` 스냅샷에서 dotenv로 정한 `STACK_WORKER_PROFILE_FILE`을 읽을 수 있으며, 판정은 `load_profile_from_env`와 같습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 파일 길이 제한:** clippy 게이트(`make rust`)가 800줄을 넘는 `.rs` 파일을 실패로 돌립니다. 한도를 넘던 `kakaoformat` 구분자 처리, `iris-client` 클라이언트, webhook handler 시험을 모듈로 나눴으며 동작은 바뀌지 않습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 공용 크레이트 리뷰 수정:** `sqlitedb`의 `close`는 future를 버려도 끝까지 닫고, 관문을 기다리던 정비를 기다리지 않으며, 기한 중단 뒤 닫힘이 실행한 문장은 커밋되지 않습니다. `kakaoformat`은 보존 표지 뒤의 `CODE0` 같은 글자를 자리표로 잘못 되돌리지 않고(Go에는 남은 버그), 128단계를 넘는 중첩은 렌더하지 않으며, 짝 없는 `~~`가 많은 입력도 선형 시간에 렌더하며, 링크 대소문자 비교가 Go `EqualFold`와 같습니다. `iris-h3` 서버는 HEAD·204·304 응답에 본문을 보내지 않고 0 간격 옵션을 거절합니다. `healthprobe`는 이름 풀이가 멈춰도 4초 안에 끝나고 HTTP/1 대상의 모든 주소를 시도합니다. `workercontract`는 다시 직렬화한 배열의 항목 수가 바뀌면 거부하고, `retry`는 대기 0에 타이머를 쓰지 않으며, `envutil`은 dotenv를 줄 단위로 읽습니다. 공개 Go API는 바뀌지 않습니다.

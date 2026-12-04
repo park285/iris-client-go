@@ -7,6 +7,8 @@ use bytes::{Buf, Bytes};
 use http_body::{Body, Frame};
 use tokio::time::Sleep;
 
+use h3::error::Code;
+
 use crate::error::{Error, Kind};
 
 type Stream = h3::server::RequestStream<h3_quinn::RecvStream, Bytes>;
@@ -35,6 +37,14 @@ impl RequestBody {
     fn finish(&mut self) {
         self.done = true;
         self.deadline = None;
+    }
+}
+
+impl Drop for RequestBody {
+    fn drop(&mut self) {
+        if !self.done {
+            self.stream.stop_sending(Code::H3_NO_ERROR);
+        }
     }
 }
 
