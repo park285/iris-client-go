@@ -84,7 +84,9 @@ fn canonical_request<B>(request: &Request<B>, signing: &Signing<'_>) -> Result<S
     })?;
     let host = match request.headers().get(header::HOST) {
         None => return Ok(url_canonical),
-        Some(value) => header_text(value).unwrap_or_default(),
+        Some(value) => header_text(value).ok_or_else(|| {
+            Error::message("canonical request: webhooksign: request Host is not valid text")
+        })?,
     };
     if host.is_empty() {
         return Ok(url_canonical);

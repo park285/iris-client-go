@@ -470,7 +470,7 @@ async fn read_first_value(body: &mut Body, deadline: Instant) -> FirstValue {
             };
         }
         match bounded(deadline, body.next()).await {
-            Ok(Some(chunk)) => buffer.extend_from_slice(&chunk),
+            Ok(Some(chunk)) => append_capped(&mut buffer, &chunk, TYPED_RESPONSE_MAX_BYTES),
             Ok(None) => {
                 return FirstValue {
                     buffer,
@@ -553,11 +553,16 @@ async fn drain(
     }
 }
 
+pub(super) fn append_capped(payload: &mut Vec<u8>, chunk: &[u8], limit: usize) {
+    let room = limit.saturating_add(1).saturating_sub(payload.len());
+    payload.extend_from_slice(&chunk[..chunk.len().min(room)]);
+}
+
 async fn read_strict(body: &mut Body, deadline: Instant) -> Result<Bytes, Error> {
     let mut payload = Vec::new();
     while payload.len() <= STRICT_RESPONSE_MAX_BYTES {
         match bounded(deadline, body.next()).await {
-            Ok(Some(chunk)) => payload.extend_from_slice(&chunk),
+            Ok(Some(chunk)) => append_capped(&mut payload, &chunk, STRICT_RESPONSE_MAX_BYTES),
             Ok(None) => return Ok(Bytes::from(payload)),
             Err(error) => return Err(error.context("read body")),
         }
@@ -600,7 +605,7 @@ pub async fn read_error_body(body: &mut Body, deadline: Instant) -> (Vec<u8>, bo
     let mut payload = Vec::new();
     while payload.len() <= ERROR_BODY_PARSE_MAX {
         match bounded(deadline, body.next()).await {
-            Ok(Some(chunk)) => payload.extend_from_slice(&chunk),
+            Ok(Some(chunk)) => append_capped(&mut payload, &chunk, ERROR_BODY_PARSE_MAX),
             Ok(None) => return (payload, true),
             Err(_) => {
                 payload.truncate(ERROR_BODY_PARSE_MAX + 1);
