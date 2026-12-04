@@ -21,7 +21,6 @@ pub enum Sentinel {
     DuplicateQueryKey,
     DeadlineExceeded,
     MissingH3CaCertFile,
-    EmptyH3CaCertFile,
 }
 
 impl Sentinel {
@@ -46,9 +45,6 @@ impl Sentinel {
             Self::DuplicateQueryKey => "iris: request target repeats a decoded query key",
             Self::DeadlineExceeded => "context deadline exceeded",
             Self::MissingH3CaCertFile => "iris: H3 CA cert file is required",
-            Self::EmptyH3CaCertFile => {
-                "iris: H3 CA cert file is empty; refusing to fall back to system roots"
-            }
         }
     }
 }

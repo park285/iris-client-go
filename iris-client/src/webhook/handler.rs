@@ -10,7 +10,7 @@ use bytes::Bytes;
 use http::request::Parts;
 use http::{Method, Request, StatusCode, header};
 use http_body::Body;
-use http_body_util::{BodyExt, LengthLimitError, Limited};
+use httputil::{ReadError, constant_time_eq};
 use serde::Serialize;
 
 use super::content_type;
@@ -217,10 +217,6 @@ enum Outcome {
     Unavailable,
 }
 
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    subtle::ConstantTimeEq::ct_eq(left.as_bytes(), right.as_bytes()).into()
-}
-
 fn error_chain<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
@@ -240,11 +236,12 @@ fn is_timeout(error: &(dyn std::error::Error + 'static)) -> bool {
             .is_some_and(|h3| h3.kind() == iris_h3::Kind::TimedOut)
 }
 
-fn status_for_body_error(error: &(dyn std::error::Error + 'static)) -> StatusCode {
-    if error_chain(error).any(<dyn std::error::Error>::is::<LengthLimitError>) {
+fn status_for_body_error<E: Into<BoxError>>(error: ReadError<E>) -> StatusCode {
+    let ReadError::Body(error) = error else {
         return StatusCode::PAYLOAD_TOO_LARGE;
-    }
-    if error_chain(error).any(is_timeout) {
+    };
+    let error: BoxError = error.into();
+    if error_chain(&*error).any(is_timeout) {
         return StatusCode::REQUEST_TIMEOUT;
     }
     StatusCode::BAD_REQUEST
@@ -309,7 +306,7 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
             self.metrics.observe_bad_request();
             return StatusCode::BAD_REQUEST;
         }
-        let message = build_message(&request);
+        let message = build_message(request);
         let started = Instant::now();
         let admission = self.admit(&message, &body).await;
         self.metrics.observe_handler_duration(started.elapsed());
@@ -392,13 +389,11 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         B: Body,
         B::Error: Into<BoxError>,
     {
-        match Limited::new(body, self.max_body_bytes).collect().await {
-            Ok(collected) => Ok(collected.to_bytes()),
-            Err(error) => {
-                self.metrics.observe_bad_request();
-                Err(status_for_body_error(&*error))
-            }
-        }
+        let limit = u64::try_from(self.max_body_bytes).unwrap_or(u64::MAX);
+        httputil::read_limited(body, limit).await.map_err(|error| {
+            self.metrics.observe_bad_request();
+            status_for_body_error(error)
+        })
     }
 
     async fn authorize_body(&self, parts: &Parts, signed: &SignedHeaders, body: &[u8]) -> Outcome {
@@ -474,7 +469,24 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         tokio::select! {
             biased;
             () = self.lifecycle.cancelled() => None,
-            result = admission => result.ok().and_then(Result::ok),
+            result = admission => self.admitted(result),
+        }
+    }
+
+    fn admitted<E: fmt::Display>(
+        &self,
+        result: Result<Result<Admission, E>, tokio::time::error::Elapsed>,
+    ) -> Option<Admission> {
+        match result {
+            Ok(Ok(admission)) => Some(admission),
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "webhook admission failed");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(timeout = ?self.admit_timeout, "webhook admission timed out");
+                None
+            }
         }
     }
 
