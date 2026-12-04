@@ -20,7 +20,7 @@ const DEFAULT_PORT: u16 = 443;
 
 pub struct H3Settings<'a> {
     pub ca_file: &'a str,
-    pub server_name: &'a str,
+    pub server_name: Option<&'a str>,
     pub guard: Option<Arc<dyn DialGuard>>,
 }
 
@@ -77,7 +77,7 @@ impl H3Transport {
         let options = ClientOptions {
             host: base.hostname().to_owned(),
             port,
-            server_name: settings.server_name.to_owned(),
+            server_name: settings.server_name.map(str::to_owned),
             guard: settings.guard,
             handshake_timeout: Some(HANDSHAKE_TIMEOUT),
         };
