@@ -19,9 +19,9 @@ http-body-util = "0.1.5"
 httpdate = "1.0.3"
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
-httputil = { git = "https://github.com/park285/shared-rs.git", rev = "90aa71022a5563faad9d4cada454508f89973e1f" }
-iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "90aa71022a5563faad9d4cada454508f89973e1f" }
-jsonv = { git = "https://github.com/park285/shared-rs.git", rev = "90aa71022a5563faad9d4cada454508f89973e1f" }
+httputil = { git = "https://github.com/park285/shared-rs.git", rev = "17f61fce266cd6ec062f32cf04e8fda7e5f29d05" }
+iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "17f61fce266cd6ec062f32cf04e8fda7e5f29d05" }
+jsonv = { git = "https://github.com/park285/shared-rs.git", rev = "17f61fce266cd6ec062f32cf04e8fda7e5f29d05" }
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rcgen = "0.14.10"
 ring = "0.17.14"
