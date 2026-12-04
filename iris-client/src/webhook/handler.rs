@@ -30,7 +30,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 const DEFAULT_ADMIT_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_NONCE_TIMEOUT: Duration = Duration::from_millis(200);
-const DEFAULT_MAX_BODY_BYTES: usize = 1 << 20;
+const DEFAULT_MAX_BODY_BYTES: u64 = 1 << 20;
 const DEFAULT_REPLAY_WINDOW: Duration = Duration::from_mins(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +102,7 @@ pub struct HandlerBuilder<A, N> {
     metrics: Box<dyn Metrics>,
     admit_timeout: Duration,
     nonce_timeout: Duration,
-    max_body_bytes: usize,
+    max_body_bytes: u64,
 }
 
 impl<A, N> fmt::Debug for HandlerBuilder<A, N> {
@@ -149,7 +149,7 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> HandlerBuilder<A, N> {
     }
 
     #[must_use]
-    pub const fn max_body_bytes(mut self, limit: usize) -> Self {
+    pub const fn max_body_bytes(mut self, limit: u64) -> Self {
         self.max_body_bytes = if limit == 0 {
             DEFAULT_MAX_BODY_BYTES
         } else {
@@ -186,7 +186,7 @@ pub struct Handler<A, N> {
     metrics: Box<dyn Metrics>,
     admit_timeout: Duration,
     nonce_timeout: Duration,
-    max_body_bytes: usize,
+    max_body_bytes: u64,
     lifecycle: Lifecycle,
     diagnostics: Diagnostics,
 }
@@ -389,11 +389,12 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         B: Body,
         B::Error: Into<BoxError>,
     {
-        let limit = u64::try_from(self.max_body_bytes).unwrap_or(u64::MAX);
-        httputil::read_limited(body, limit).await.map_err(|error| {
-            self.metrics.observe_bad_request();
-            status_for_body_error(error)
-        })
+        httputil::read_limited(body, self.max_body_bytes)
+            .await
+            .map_err(|error| {
+                self.metrics.observe_bad_request();
+                status_for_body_error(error)
+            })
     }
 
     async fn authorize_body(&self, parts: &Parts, signed: &SignedHeaders, body: &[u8]) -> Outcome {

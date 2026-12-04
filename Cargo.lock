@@ -384,7 +384,7 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "httputil"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=ec417aeea2552764da42268d6d5359d948ae848e#ec417aeea2552764da42268d6d5359d948ae848e"
+source = "git+https://github.com/park285/shared-rs.git?rev=90aa71022a5563faad9d4cada454508f89973e1f#90aa71022a5563faad9d4cada454508f89973e1f"
 dependencies = [
  "bytes",
  "http-body",
@@ -459,7 +459,7 @@ dependencies = [
 [[package]]
 name = "iris-h3"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=ec417aeea2552764da42268d6d5359d948ae848e#ec417aeea2552764da42268d6d5359d948ae848e"
+source = "git+https://github.com/park285/shared-rs.git?rev=90aa71022a5563faad9d4cada454508f89973e1f#90aa71022a5563faad9d4cada454508f89973e1f"
 dependencies = [
  "bytes",
  "h3",
@@ -495,7 +495,7 @@ dependencies = [
 [[package]]
 name = "jsonv"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=ec417aeea2552764da42268d6d5359d948ae848e#ec417aeea2552764da42268d6d5359d948ae848e"
+source = "git+https://github.com/park285/shared-rs.git?rev=90aa71022a5563faad9d4cada454508f89973e1f#90aa71022a5563faad9d4cada454508f89973e1f"
 
 [[package]]
 name = "lazy_static"
