@@ -1,4 +1,5 @@
 use std::future::ready;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use http::Method;
 use http::header::CONTENT_TYPE;
@@ -45,11 +46,11 @@ async fn nickname_search_uses_canonical_query_encoding() {
     let server = echoing(r#"{"complete":true,"truncated":false,"asOfSourceLogId":165595,"durableHeadSourceLogId":165595,"matches":[{"userId":8691114094424718810,"latestNickname":"카푸카푸","history":[{"previousDisplayName":"카푸치노","currentDisplayName":"카푸카푸","sourceLogId":165595,"createdAtMs":1778226335000}]}]}"#).await;
     let client = server.client();
     client
-        .search_nickname_history_exact(42, "7 days+live", 5)
+        .search_nickname_history_exact(42, "7 days+live", NonZeroU32::new(5))
         .await
         .expect("search");
     let found = client
-        .search_nickname_history_exact(42, " 카푸치노 ", 50)
+        .search_nickname_history_exact(42, " 카푸치노 ", NonZeroU32::new(50))
         .await
         .expect("search");
     assert!(found.complete);
@@ -87,10 +88,10 @@ async fn room_events_query_is_sorted_and_omits_unset_filters() {
         .get_room_events(&RoomEventsQuery {
             chat_id: 42,
             user_id: Some(7),
-            event_type: "member_nickname_updated".to_owned(),
-            limit: 10,
-            after: 3,
-            before: 0,
+            event_type: Some("member_nickname_updated".to_owned()),
+            limit: NonZeroU32::new(10),
+            after: NonZeroU64::new(3),
+            before: None,
             descending: true,
         })
         .await

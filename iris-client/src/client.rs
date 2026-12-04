@@ -6,6 +6,8 @@ mod send;
 mod tests;
 
 use std::fmt;
+use std::num::{NonZeroU32, NonZeroU64};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -137,10 +139,10 @@ impl fmt::Debug for ReplyFile {
 pub struct RoomEventsQuery {
     pub chat_id: i64,
     pub user_id: Option<i64>,
-    pub event_type: String,
-    pub limit: i64,
-    pub after: i64,
-    pub before: i64,
+    pub event_type: Option<String>,
+    pub limit: Option<NonZeroU32>,
+    pub after: Option<NonZeroU64>,
+    pub before: Option<NonZeroU64>,
     pub descending: bool,
 }
 
@@ -151,7 +153,7 @@ pub struct ClientBuilder {
     timeout: Duration,
     reply_retry_max: u32,
     h3_server_name: Option<String>,
-    h3_ca_cert_file: String,
+    h3_ca_cert_file: Option<PathBuf>,
     h3_dial_guard: Option<Arc<dyn DialGuard>>,
     metrics: Arc<dyn TransportMetrics>,
     unrestricted_http1: bool,
@@ -177,7 +179,7 @@ impl Default for ClientBuilder {
             timeout: DEFAULT_TIMEOUT,
             reply_retry_max: 0,
             h3_server_name: None,
-            h3_ca_cert_file: String::new(),
+            h3_ca_cert_file: None,
             h3_dial_guard: None,
             metrics: Arc::new(NoopMetrics),
             unrestricted_http1: false,
@@ -228,8 +230,8 @@ impl ClientBuilder {
     }
 
     #[must_use]
-    pub fn h3_ca_cert_file(mut self, path: &str) -> Self {
-        path.trim().clone_into(&mut self.h3_ca_cert_file);
+    pub fn h3_ca_cert_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.h3_ca_cert_file = Some(path.into());
         self
     }
 
@@ -303,7 +305,7 @@ impl ClientBuilder {
                     )));
                 }
                 let settings = H3Settings {
-                    ca_file: &self.h3_ca_cert_file,
+                    ca_file: self.h3_ca_cert_file.as_deref(),
                     server_name: self.h3_server_name.as_deref(),
                     guard: self.h3_dial_guard.clone(),
                 };
@@ -479,10 +481,7 @@ impl Client {
         chat_id: i64,
         profile_user_id: i64,
     ) -> Result<MemberListResponse, Error> {
-        let mut params = Vec::new();
-        if profile_user_id > 0 {
-            params.push(("profileUserId", profile_user_id.to_string()));
-        }
+        let params = [("profileUserId", profile_user_id.to_string())];
         let path = canonical_query(&format!("{PATH_ROOMS}/{chat_id}/members"), &params);
         self.inner.get(&path).await
     }
@@ -492,18 +491,17 @@ impl Client {
         query: &RoomEventsQuery,
     ) -> Result<Vec<RoomEventRecord>, Error> {
         let mut params = Vec::new();
-        let positive = [
-            ("limit", query.limit),
-            ("after", query.after),
-            ("before", query.before),
-        ];
-        for (key, value) in positive {
-            if value > 0 {
-                params.push((key, value.to_string()));
-            }
+        if let Some(limit) = query.limit {
+            params.push(("limit", limit.to_string()));
         }
-        if !query.event_type.is_empty() {
-            params.push(("eventType", query.event_type.clone()));
+        if let Some(after) = query.after {
+            params.push(("after", after.to_string()));
+        }
+        if let Some(before) = query.before {
+            params.push(("before", before.to_string()));
+        }
+        if let Some(event_type) = &query.event_type {
+            params.push(("eventType", event_type.clone()));
         }
         if let Some(user_id) = query.user_id {
             params.push(("userId", user_id.to_string()));
@@ -519,13 +517,13 @@ impl Client {
         &self,
         chat_id: i64,
         name: &str,
-        limit: i64,
+        limit: Option<NonZeroU32>,
     ) -> Result<NicknameHistorySearchResponse, Error> {
         let mut params = vec![
             ("match", "exact".to_owned()),
             ("name", name.trim().to_owned()),
         ];
-        if limit > 0 {
+        if let Some(limit) = limit {
             params.push(("limit", limit.to_string()));
         }
         let path = canonical_query(

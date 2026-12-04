@@ -19,7 +19,7 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_PORT: u16 = 443;
 
 pub struct H3Settings<'a> {
-    pub ca_file: &'a str,
+    pub ca_file: Option<&'a Path>,
     pub server_name: Option<&'a str>,
     pub guard: Option<Arc<dyn DialGuard>>,
 }
@@ -41,16 +41,9 @@ impl Stream {
     }
 }
 
-fn load_roots(ca_file: &str) -> Result<Roots, Error> {
-    if ca_file.is_empty() {
-        return Err(Error::sentinel(Sentinel::MissingH3CaCertFile));
-    }
-    let pem_bytes = std::fs::read(Path::new(ca_file))
-        .map_err(|error| Error::message(format!("read H3 CA cert file: {error}")))?;
-    if pem_bytes.is_empty() {
-        return Err(Error::sentinel(Sentinel::EmptyH3CaCertFile));
-    }
-    iris_h3::parse_roots(&pem_bytes).map_err(|error| Error::message(format!("iris: {error}")))
+fn load_roots(ca_file: Option<&Path>) -> Result<Roots, Error> {
+    let ca_file = ca_file.ok_or_else(|| Error::sentinel(Sentinel::MissingH3CaCertFile))?;
+    iris_h3::load_roots(ca_file).map_err(|error| Error::message(format!("iris: {error}")))
 }
 
 pub fn join_host_port(host: &str, port: u16) -> String {

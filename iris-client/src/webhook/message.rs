@@ -257,7 +257,7 @@ pub(super) fn parse_request(body: &[u8]) -> Result<WebhookRequest, ParseFailure>
 
 pub fn decode_message(body: &[u8]) -> Result<Message, Error> {
     parse_request(body)
-        .map(|request| build_message(&request))
+        .map(build_message)
         .map_err(|failure| Error::message(failure.to_string()))
 }
 
@@ -279,9 +279,8 @@ fn normalized_mention(mention: &WebhookMention) -> WebhookMention {
     }
 }
 
-pub(super) fn build_message_json(request: &WebhookRequest) -> MessageJson {
+pub(super) fn build_message_json(request: WebhookRequest) -> MessageJson {
     MessageJson {
-        user_id: request.user_id.clone(),
         message_type: trimmed(&request.message_type),
         route: trimmed(&request.route),
         message_id: trimmed(&request.message_id),
@@ -297,16 +296,17 @@ pub(super) fn build_message_json(request: &WebhookRequest) -> MessageJson {
         thread_scope: request.thread_scope,
         is_mine: request.is_mine,
         origin: trimmed(&request.origin),
-        attachment: request.attachment.clone(),
         mentions: request.mentions.iter().map(normalized_mention).collect(),
-        event_payload: request.event_payload.clone(),
+        user_id: request.user_id,
+        attachment: request.attachment,
+        event_payload: request.event_payload,
     }
 }
 
-pub(super) fn build_message(request: &WebhookRequest) -> Message {
+pub(super) fn build_message(mut request: WebhookRequest) -> Message {
     Message {
-        msg: request.text.clone(),
-        room: request.room.clone(),
+        msg: std::mem::take(&mut request.text),
+        room: std::mem::take(&mut request.room),
         sender: non_empty(&request.sender),
         json: build_message_json(request),
     }

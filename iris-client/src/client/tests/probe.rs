@@ -90,7 +90,7 @@ async fn builder_rejects_missing_values_and_bad_configuration() {
 }
 
 #[tokio::test]
-async fn builder_reports_missing_and_empty_ca_files_as_sentinels() {
+async fn builder_reports_missing_and_empty_ca_files() {
     let missing = Client::builder()
         .base_url("https://iris.test")
         .bot_token("token")
@@ -106,7 +106,10 @@ async fn builder_reports_missing_and_empty_ca_files_as_sentinels() {
         .h3_ca_cert_file(&path)
         .build()
         .expect_err("empty CA");
-    assert!(error.is(Sentinel::EmptyH3CaCertFile), "{error}");
+    assert!(
+        error.to_string().contains("parse H3 CA cert file"),
+        "{error}"
+    );
 }
 
 #[test]

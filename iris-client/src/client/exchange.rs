@@ -117,10 +117,11 @@ fn nonce(epoch: &str) -> Result<String, Error> {
     Ok(format!("{epoch}.{}", hex(&random)))
 }
 
-fn now_millis() -> u128 {
+fn now_millis() -> Result<u128, Error> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis())
+        .map(|elapsed| elapsed.as_millis())
+        .map_err(|_| Error::message("iris: system clock is before the Unix epoch"))
 }
 
 fn header(value: &str) -> Result<HeaderValue, Error> {
@@ -149,7 +150,7 @@ impl Inner {
         self.check_probe_route(&prepared.method, &prepared.path)?;
         let epoch = self.auth_epoch(deadline).await?;
         let target = canonical_request_target(&prepared.path).map_err(target_error)?;
-        let timestamp = now_millis().to_string();
+        let timestamp = now_millis()?.to_string();
         let nonce = nonce(&epoch)?;
         let signature = self.signer.sign(
             &Transcript {

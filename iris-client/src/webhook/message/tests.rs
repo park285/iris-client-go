@@ -266,7 +266,7 @@ fn message_json_trims_identity_fields_without_thread_fallback() {
         event_payload: Some(EventPayload::from_json(r#"{"a":1}"#.to_owned()).expect("payload")),
         ..request("m", "!누구 @카푸치노")
     };
-    let json = build_message_json(&value);
+    let json = build_message_json(value);
     assert_eq!(json.thread_id, None);
     assert_eq!(json.source_log_id, None);
     assert_eq!(json.mentions[0].user_id, "8691114094424718810");

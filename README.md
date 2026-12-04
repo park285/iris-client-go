@@ -138,6 +138,11 @@ Go SDK와 다른 점은 다음과 같습니다.
 
 - 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
 - `ReplyFile`은 메모리의 `Bytes`를 보냅니다.
+- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`와
+  `search_nickname_history_exact`의 `limit`이 그렇고, `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
+  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다.
+- 서명 시각을 구할 때 시스템 시계가 Unix epoch보다 앞서면 0으로 서명하지 않고 오류를 돌려줍니다.
+- webhook 수락기(admitter)가 오류를 내거나 시간을 넘기면 503과 함께 `tracing` 경고를 남깁니다.
 - 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
 - webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
 - `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.

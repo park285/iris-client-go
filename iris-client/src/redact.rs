@@ -31,9 +31,9 @@ const fn ends_value(character: char, whole_line: bool) -> bool {
 }
 
 fn redact_prefix(mut text: String, prefix: &str, whole_line: bool) -> String {
+    let mut lower = text.to_ascii_lowercase();
     let mut search_from = 0;
     loop {
-        let lower = text.to_ascii_lowercase();
         let Some(found) = lower[search_from..].find(prefix) else {
             return text;
         };
@@ -48,6 +48,7 @@ fn redact_prefix(mut text: String, prefix: &str, whole_line: bool) -> String {
             .find(|character| ends_value(character, whole_line))
             .map_or(text.len(), |offset| value_start + offset);
         text.replace_range(value_start..value_end, "***");
+        lower.replace_range(value_start..value_end, "***");
         search_from = (value_start + 3).min(text.len());
     }
 }
