@@ -7,6 +7,9 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust iris-client 결함 수정:** webhook 본문 읽기가 `iris_h3` 서버의 시간 초과로 끝나면 400 대신 408을 돌려줍니다. 응답 본문을 읽을 때 큰 조각 하나가 들어와도 한도보다 1바이트 많은 데까지만 담습니다. HTTP/1 요청 본문의 `size_hint`가 이미 보낸 조각을 빼고 알립니다. `webhooksign`은 텍스트가 아닌 `Host` 헤더를 무시하지 않고 오류로 돌려줍니다. 쓰지 않던 tokio `io-util` 기능을 뺐습니다. 공개 Go API는 바뀌지 않습니다.
+- **shared-rs `4db01fd`로 상향:** `iris-h3`·`jsonv`를 shared-rs #1 병합 커밋으로 올렸습니다. `iris_h3::ClientOptions::server_name`이 `Option`이 된 데 맞췄고, `jsonv::validate`가 무시하는 필드 안의 `1e400`도 거부합니다. 소비자는 shared-rs 크레이트를 같은 rev로 고정해야 합니다. 공개 Go API는 바뀌지 않습니다.
+
 - **범용 Rust 크레이트를 shared-rs로 이전:** `envutil`, `healthprobe`, `httputil`, `iris-h3`, `jsonv`, `kakaoformat`, `retry`, `sqlitedb`, `workercontract`를 [park285/shared-rs](https://github.com/park285/shared-rs)로 옮겼습니다. 이 저장소의 Rust 작업공간에는 `iris-client`만 남고, `iris-client`는 shared-rs의 `iris-h3`·`jsonv`를 한 rev로 의존합니다. 소비자는 shared-rs 크레이트를 `iris-client`와 글자까지 같은 rev로 고정해야 같은 크레이트가 두 벌 들어오지 않습니다. 옮긴 크레이트의 이전 변경 기록은 이 파일의 Git 이력에서 확인합니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 파일 길이 제한:** clippy 게이트(`make rust`)가 800줄을 넘는 `.rs` 파일을 실패로 돌립니다. 한도를 넘던 `iris-client` 클라이언트와 webhook handler 시험을 모듈로 나눴으며 동작은 바뀌지 않습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 답장 재발급 함수 추가:** `irisdurable.ReissueLadder`는 `iris_client::send_with_reissue`가 되었습니다. 재발급 사례 5가지를 Go 구현과 대조했으며 차이는 README에 적었습니다. 공개 Go API는 바뀌지 않습니다.

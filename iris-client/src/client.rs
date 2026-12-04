@@ -150,7 +150,7 @@ pub struct ClientBuilder {
     transport: TransportKind,
     timeout: Duration,
     reply_retry_max: u32,
-    h3_server_name: String,
+    h3_server_name: Option<String>,
     h3_ca_cert_file: String,
     h3_dial_guard: Option<Arc<dyn DialGuard>>,
     metrics: Arc<dyn TransportMetrics>,
@@ -176,7 +176,7 @@ impl Default for ClientBuilder {
             transport: TransportKind::H3,
             timeout: DEFAULT_TIMEOUT,
             reply_retry_max: 0,
-            h3_server_name: String::new(),
+            h3_server_name: None,
             h3_ca_cert_file: String::new(),
             h3_dial_guard: None,
             metrics: Arc::new(NoopMetrics),
@@ -222,7 +222,8 @@ impl ClientBuilder {
 
     #[must_use]
     pub fn h3_server_name(mut self, server_name: &str) -> Self {
-        server_name.trim().clone_into(&mut self.h3_server_name);
+        let server_name = server_name.trim();
+        self.h3_server_name = (!server_name.is_empty()).then(|| server_name.to_owned());
         self
     }
 
@@ -303,7 +304,7 @@ impl ClientBuilder {
                 }
                 let settings = H3Settings {
                     ca_file: &self.h3_ca_cert_file,
-                    server_name: &self.h3_server_name,
+                    server_name: self.h3_server_name.as_deref(),
                     guard: self.h3_dial_guard.clone(),
                 };
                 H3Transport::new(settings, base)

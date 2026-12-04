@@ -155,6 +155,41 @@ async fn body_read_failures_reject_before_nonce_and_admission() {
     }
 }
 
+async fn h3_handshake_timeout() -> iris_h3::Error {
+    let certificate = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+        .expect("certificate")
+        .cert
+        .pem();
+    let roots = iris_h3::parse_roots(certificate.as_bytes()).expect("roots");
+    let config = iris_h3::client_config(&roots, iris_h3::QuicSettings::STACK).expect("config");
+    let silent = std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("peer");
+    let address = silent.local_addr().expect("address");
+    iris_h3::connect(
+        &config,
+        address,
+        "localhost",
+        Some(Duration::from_millis(20)),
+    )
+    .await
+    .err()
+    .expect("silent peer times out")
+}
+
+#[tokio::test]
+async fn h3_body_read_timeouts_answer_request_timeout() {
+    let timed_out = h3_handshake_timeout().await;
+    assert_eq!(timed_out.kind(), iris_h3::Kind::TimedOut);
+    let fixture = Fixture::new();
+    let (request, _) = with_body(
+        signed(VALID_BODY, VALID_ID, "h3-timeout"),
+        Some(Box::new(timed_out)),
+    );
+    assert_eq!(
+        fixture.handler.handle(request).await,
+        StatusCode::REQUEST_TIMEOUT
+    );
+}
+
 #[tokio::test]
 async fn message_identity_must_match_between_header_and_body() {
     let over_limit = "a".repeat(257);

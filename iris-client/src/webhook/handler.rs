@@ -235,6 +235,9 @@ fn is_timeout(error: &(dyn std::error::Error + 'static)) -> bool {
         || error
             .downcast_ref::<hyper::Error>()
             .is_some_and(hyper::Error::is_timeout)
+        || error
+            .downcast_ref::<iris_h3::Error>()
+            .is_some_and(|h3| h3.kind() == iris_h3::Kind::TimedOut)
 }
 
 fn status_for_body_error(error: &(dyn std::error::Error + 'static)) -> StatusCode {

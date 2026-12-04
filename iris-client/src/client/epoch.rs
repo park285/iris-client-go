@@ -5,7 +5,7 @@ use http::{HeaderMap, Method};
 use serde::Deserialize;
 use tokio::time::Instant;
 
-use super::exchange::{bounded, retry_after_of};
+use super::exchange::{append_capped, bounded, retry_after_of};
 use super::{Inner, PATH_AUTH_EPOCH};
 use crate::error::{AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError};
 use crate::json;
@@ -158,7 +158,7 @@ async fn read_limited(body: &mut Body, deadline: Instant) -> Result<Bytes, Error
     let mut payload = Vec::new();
     while payload.len() <= RESPONSE_MAX_BYTES {
         match bounded(deadline, body.next()).await? {
-            Some(chunk) => payload.extend_from_slice(&chunk),
+            Some(chunk) => append_capped(&mut payload, &chunk, RESPONSE_MAX_BYTES),
             None => break,
         }
     }

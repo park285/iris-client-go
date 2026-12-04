@@ -28,6 +28,21 @@ fn header<'a>(request: &'a Request<Bytes>, name: &http::HeaderName) -> &'a str {
 }
 
 #[test]
+fn hosts_that_are_not_text_are_refused() {
+    let mut signed = request(
+        "https://webhook.example/webhook/iris",
+        None,
+        Some("kakao-log-g7-123456-default"),
+        BODY,
+    );
+    signed.headers_mut().insert(
+        header::HOST,
+        HeaderValue::from_bytes(b"webhook.example\xff").expect("opaque host"),
+    );
+    assert!(sign_with(&mut signed, "webhook-secret", "9003", "webhook-v3-n1").is_err());
+}
+
+#[test]
 fn sign_matches_webhook_v3_contract_vector() {
     let mut signed = request(
         "https://Webhook.Example:08443/webhook/iris",

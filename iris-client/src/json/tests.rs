@@ -52,16 +52,16 @@ fn decode_zero_fills_null_members_and_elements() {
 }
 
 #[test]
-fn decode_matches_go_jsontext_verdicts() {
-    let accepted: [&[u8]; 5] = [
+fn decode_refuses_ambiguous_documents() {
+    let accepted: [&[u8]; 4] = [
         br#"{"name":"a"}  "#,
-        br#"{"other":1e400}"#,
         br#"{"Name":"x"}"#,
         br#"{"name":"a","items":[1,2]}"#,
         br#"{"name":"a\u0000"}"#,
     ];
-    let rejected: [&[u8]; 9] = [
+    let rejected: [&[u8]; 10] = [
         br#"{"name":"a","name":"b"}"#,
+        br#"{"other":1e400}"#,
         br#"{"name":"a"} x"#,
         br#"{"name":"\ud800"}"#,
         b"{\"name\":\"\xff\"}",

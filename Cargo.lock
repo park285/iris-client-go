@@ -447,9 +447,8 @@ dependencies = [
 [[package]]
 name = "iris-h3"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=c703cf4fb7693847aa2d81074d955f023ea8d9d8#c703cf4fb7693847aa2d81074d955f023ea8d9d8"
+source = "git+https://github.com/park285/shared-rs.git?rev=4db01fdd2c9c51018c49d79cc241361169fa41d0#4db01fdd2c9c51018c49d79cc241361169fa41d0"
 dependencies = [
- "base64ct",
  "bytes",
  "h3",
  "h3-quinn",
@@ -483,7 +482,7 @@ dependencies = [
 [[package]]
 name = "jsonv"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=c703cf4fb7693847aa2d81074d955f023ea8d9d8#c703cf4fb7693847aa2d81074d955f023ea8d9d8"
+source = "git+https://github.com/park285/shared-rs.git?rev=4db01fdd2c9c51018c49d79cc241361169fa41d0#4db01fdd2c9c51018c49d79cc241361169fa41d0"
 
 [[package]]
 name = "lazy_static"

@@ -1,4 +1,16 @@
-use super::{parse_http_error_code, truncate_error_body};
+use super::{append_capped, parse_http_error_code, truncate_error_body};
+
+#[test]
+fn appended_chunks_keep_one_byte_past_the_limit() {
+    let mut payload = b"ab".to_vec();
+    append_capped(&mut payload, &[b'x'; 4096], 4);
+    assert_eq!(payload, b"abxxx");
+    append_capped(&mut payload, b"more", 4);
+    assert_eq!(payload, b"abxxx");
+    let mut small = Vec::new();
+    append_capped(&mut small, b"ok", 4);
+    assert_eq!(small, b"ok");
+}
 
 #[test]
 fn error_code_accepts_bounded_token_values() {
