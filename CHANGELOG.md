@@ -7,6 +7,7 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust 크레이트 라이선스 파일:** `iris-client` 크레이트 디렉터리에 루트 `LICENSE`를 가리키는 `LICENSE`를 두고, 같은 수정이 들어간 shared-rs `f183ab1`로 올렸습니다. Git 의존으로 받은 크레이트도 라이선스 원문을 함께 싣습니다. 공개 Go API는 바뀌지 않습니다.
 - **shared-rs `17f61fc`로 상향:** `iris_h3::Client::close`가 연결 종료 신호를 보낸 뒤 반환합니다(최대 100 ms 대기). Rust `Client::close`도 이 대기를 물려받습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust webhook 본문 한도 타입:** `webhook::HandlerBuilder::max_body_bytes`가 `usize` 대신 `u64`를 받습니다. 본문 읽기(`httputil::read_limited`)와 같은 타입이라 변환이 없어집니다. shared-rs를 `90aa710`으로 올려 H3 CA 파일 읽기 실패의 원인 오류(`io::Error`)가 `source()`로 남습니다.
 - **Rust iris-client 리뷰 반영(shared-rs `ec417ae`):** 생략 가능한 조회 값(`RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`, `search_nickname_history_exact`의 `limit`)을 0·빈 문자열 대신 `Option`으로 받고, `h3_ca_cert_file`은 `impl Into<PathBuf>`를 받습니다. CA 파일은 shared-rs `iris_h3::load_roots`로 읽어 정규 파일만 1 MiB까지 받습니다. 시계가 Unix epoch보다 앞서면 0으로 서명하지 않고 오류를 돌려주고, webhook 수락 실패·시간 초과는 `tracing` 경고로 남깁니다. webhook 본문 읽기와 상수 시간 비교는 shared-rs `httputil`을 써서 `subtle` 직접 의존을 뺐습니다. 공개 Go API는 바뀌지 않습니다.
