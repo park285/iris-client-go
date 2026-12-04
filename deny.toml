@@ -27,4 +27,5 @@ skip = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/park285/shared-rs.git"]
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
