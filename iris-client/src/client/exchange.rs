@@ -122,12 +122,14 @@ pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Erro
 }
 
 fn target_error(error: TargetError) -> Error {
-    let cause = match error {
-        TargetError::DuplicateQueryKey => Error::sentinel(Sentinel::DuplicateQueryKey),
-        TargetError::MalformedQuery => Error::message(error.to_string()),
-    };
-    let message = format!("sign iris request: sign request: canonical target: {cause}");
-    Error::wrap(message, vec![cause])
+    const PREFIX: &str = "sign iris request: sign request: canonical target";
+    match error {
+        TargetError::DuplicateQueryKey => {
+            let marker = Error::sentinel(Sentinel::DuplicateQueryKey);
+            Error::wrap(format!("{PREFIX}: {marker}"), vec![marker])
+        }
+        TargetError::MalformedQuery => Error::caused(PREFIX, error),
+    }
 }
 
 fn nonce(epoch: &str) -> Result<String, Error> {
@@ -146,8 +148,7 @@ fn now_millis() -> Result<u128, Error> {
 }
 
 fn header(value: &str) -> Result<HeaderValue, Error> {
-    HeaderValue::from_str(value)
-        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))
+    HeaderValue::from_str(value).map_err(|error| Error::caused("build iris request", error))
 }
 
 impl Inner {
@@ -359,7 +360,7 @@ impl Inner {
                     unknown_outcome(&call, error.context("read body").context(&context))
                 }
             })?;
-        json::decode(&payload).map_err(|error| Error::caused(format!("{context}: {error}"), error))
+        json::decode(&payload).map_err(|error| Error::caused(context, error))
     }
 }
 
@@ -440,7 +441,7 @@ fn decode_first_value<T: DeserializeOwned>(read: &FirstValue) -> Result<T, Error
         return Err(too_large(TYPED_RESPONSE_MAX_BYTES));
     }
     let value = &read.buffer[..read.end.unwrap_or(read.buffer.len())];
-    json::decode(value).map_err(|error| Error::caused(error.to_string(), error))
+    json::decode(value).map_err(Error::foreign)
 }
 
 #[derive(Clone, Copy)]

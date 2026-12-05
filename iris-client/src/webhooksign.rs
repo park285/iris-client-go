@@ -116,12 +116,8 @@ fn header_value(value: &str) -> Result<HeaderValue, Error> {
 }
 
 fn signing_target(uri: &http::Uri) -> Result<String, Error> {
-    canonical_target(uri.path_and_query().map_or("/", |target| target.as_str())).map_err(|error| {
-        Error::caused(
-            format!("webhooksign: canonicalize request target: {error}"),
-            error,
-        )
-    })
+    canonical_target(uri.path_and_query().map_or("/", |target| target.as_str()))
+        .map_err(|error| Error::caused("webhooksign: canonicalize request target", error))
 }
 
 pub(crate) fn sign_with<B: AsRef<[u8]>>(

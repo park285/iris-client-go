@@ -6,6 +6,7 @@ use super::{
     validate_images,
 };
 use crate::client::ReplyFile;
+use crate::error::chain_text;
 use crate::hmac::sha256_hex;
 
 fn joined(chunks: &[Bytes]) -> Vec<u8> {
@@ -58,7 +59,7 @@ fn envelope_limits_cover_metadata_and_body() {
     ) else {
         panic!("oversized metadata accepted");
     };
-    assert!(error.to_string().contains("metadata too large"));
+    assert!(chain_text(&error).contains("metadata too large"));
 }
 
 #[test]

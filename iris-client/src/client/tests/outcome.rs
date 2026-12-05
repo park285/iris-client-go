@@ -8,7 +8,7 @@ use crate::client::{ReplyFile, SendOptions};
 use crate::error::{
     Error, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
-    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH,
+    HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, chain_text,
 };
 use crate::types::ReplyAcceptedResponse;
 
@@ -61,8 +61,7 @@ async fn rate_limited_reply_is_sent_once_and_keeps_retry_after() {
 #[tokio::test]
 async fn server_errors_are_classified_without_resending() {
     for (status, retryable) in [(503, true), (500, true), (400, false)] {
-        let server =
-            serve_protected(move |_| async move { Reply::text(status, "down") }).await;
+        let server = serve_protected(move |_| async move { Reply::text(status, "down") }).await;
         let error = send(&server, &keyed()).await.expect_err("status");
         assert_eq!(error.is_retryable(), retryable, "{status}: {error}");
         assert_eq!(server.attempts(), 1, "{status}");
@@ -146,7 +145,7 @@ async fn error_responses_carry_operation_context() {
         ),
     ];
     for (error, expected) in cases {
-        let message = error.map_or_default(|error| error.to_string());
+        let message = error.map_or_default(|error| chain_text(&error));
         assert!(message.contains(expected), "{message}");
     }
 }

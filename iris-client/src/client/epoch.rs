@@ -39,7 +39,10 @@ fn transport_error(op: &str, cause: Error) -> Error {
     let cause = if cause.is(Sentinel::NotSent) {
         cause
     } else {
-        Error::not_sent(&cause.to_string(), vec![cause])
+        Error::wrap(
+            Sentinel::NotSent.text(),
+            vec![Error::sentinel(Sentinel::NotSent), cause],
+        )
     };
     Error::transport(TransportError {
         op: op.to_owned(),
@@ -92,10 +95,10 @@ impl Inner {
                 Ok(value)
             }
             Err(error) if error.is(Sentinel::NotSent) => Err(error),
-            Err(error) => {
-                let message = format!("discover authentication epoch: {error}");
-                Err(Error::not_sent(&message, vec![error]))
-            }
+            Err(error) => Err(Error::not_sent(
+                "discover authentication epoch",
+                vec![error],
+            )),
         }
     }
 

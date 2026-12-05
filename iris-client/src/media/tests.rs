@@ -1,4 +1,5 @@
 use super::{normalize_request, validate_response};
+use crate::error::chain_text;
 use crate::types::{MediaChunkRequest, MediaChunkResponse};
 
 fn request() -> MediaChunkRequest {
@@ -163,9 +164,8 @@ fn response_validation_rejects_semantic_drift() {
         let mut response = response();
         let mut request = request();
         mutate(&mut response, &mut request);
-        let message = validate_response(&response, &request)
-            .expect_err("invalid")
-            .to_string();
+        let message = validate_response(&response, &request).expect_err("invalid");
+        let message = chain_text(&message);
         assert!(message.contains(expected), "{message} lacks {expected}");
     }
     assert!(validate_response(&response(), &request()).is_ok());

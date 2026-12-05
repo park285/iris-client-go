@@ -354,12 +354,8 @@ impl Client {
             images: Some(image_manifest(reply.images, reply.content_types)),
             files: None,
         };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::caused(
-                format!("post {PATH_REPLY}: encode metadata: {error}"),
-                error,
-            )
-        })?;
+        let metadata = serde_json::to_vec(&metadata)
+            .map_err(|error| Error::caused(format!("post {PATH_REPLY}: encode metadata"), error))?;
         let envelope = multipart::image_envelope(
             &boundary()?,
             Bytes::from(metadata),
@@ -400,12 +396,8 @@ impl Client {
                 file_name: Some(file.file_name()),
             }]),
         };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::caused(
-                format!("post {PATH_REPLY}: encode metadata: {error}"),
-                error,
-            )
-        })?;
+        let metadata = serde_json::to_vec(&metadata)
+            .map_err(|error| Error::caused(format!("post {PATH_REPLY}: encode metadata"), error))?;
         let envelope = multipart::file_envelope(&boundary()?, &metadata, file, &content_type)
             .map_err(|error| {
                 error.context(&format!("post {PATH_REPLY}: create multipart body factory"))

@@ -6,7 +6,7 @@ use http::header::CONNECTION;
 
 use super::support::{Reply, TOKEN, serve, serve_protected, success_for};
 use crate::client::{Client, SendOptions, TransportKind};
-use crate::error::Sentinel;
+use crate::error::{Sentinel, chain_text};
 
 #[tokio::test]
 async fn http1_transport_allows_only_loopback_probes() {
@@ -91,7 +91,7 @@ async fn builder_rejects_missing_values_and_bad_configuration() {
     ];
     for (builder, expected) in cases {
         let error = builder.build().expect_err(expected);
-        let message = error.to_string();
+        let message = chain_text(&error);
         assert!(message.contains(expected), "{message}");
         assert!(!message.contains("secret"), "{message}");
     }
@@ -105,7 +105,7 @@ fn builder_rejects_a_base_url_no_request_can_carry() {
         .build()
         .expect_err("host");
     assert!(
-        error.to_string().starts_with("iris: invalid base endpoint"),
+        chain_text(&error).starts_with("iris: invalid base endpoint"),
         "{error}"
     );
 }
@@ -144,7 +144,7 @@ async fn builder_reports_missing_and_empty_ca_files() {
         .build()
         .expect_err("empty CA");
     assert!(
-        error.to_string().contains("parse H3 CA cert file"),
+        chain_text(&error).contains("parse H3 CA cert file"),
         "{error}"
     );
 }
@@ -160,7 +160,7 @@ fn transport_names_parse_case_insensitively() {
     for value in ["", "http3", "http/3", "quic", "http", "http/1.1"] {
         let error = TransportKind::parse(value).expect_err(value);
         assert!(
-            error.to_string().contains("iris: unsupported transport"),
+            chain_text(&error).contains("iris: unsupported transport"),
             "{error}"
         );
     }

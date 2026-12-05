@@ -151,10 +151,11 @@ Go SDK와 다른 점은 다음과 같습니다.
 - `/reply`는 한 번만 보냅니다. `WithReplyRetry`에 해당하는 재시도와 `TransportMetrics`는 없고, 429·전송 오류를 다시 보낼지는 `Error::is_retryable`과 `HttpError::retry_after`를 보는 호출부가 정합니다. 인증 epoch 불일치에 따른 재서명은 Go처럼 호출당 한 번 합니다.
   `Client::close` 뒤의 오류는 `Error::is_closed()`가 참이고 `is_retryable()`은 거짓입니다.
 - `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
-- `Error`·`HttpError`·`TransportError`는 `std::error::Error`이며, `source()`는 분류 표지를 건너뛰고 원인을 따라가 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와
-  JSON `serde_json::Error`까지 닿습니다. `HttpError`의 표시·`Debug`는 Go처럼 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).
-  표시 문구는 Go `%v`처럼 원인 문구를 이어 붙이고 `source()`도 그 원인을 돌려주므로, 원인 사슬을 모두 출력하는 형식(`anyhow`의 `{:#}` 등)에서는
-  같은 문구가 반복됩니다. 한 줄 로그에는 `to_string()`만 씁니다. shared-rs `iris_h3`·`healthprobe`·`envutil` 오류도 같은 규칙입니다.
+- `Error`·`HttpError`·`TransportError`는 `std::error::Error`입니다. 표시 문구에는 자기 층의 문맥만 담고 원인은 `source()`로 잇습니다.
+  `source()`는 분류 표지를 건너뛰고 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와 JSON `serde_json::Error`까지 닿습니다.
+  한 줄 로그는 `source()` 사슬을 `: `로 이어 씁니다(shared-rs `logging`의 오류 필드가 이렇게 출력함). `to_string()`만 쓰면 바깥 문맥만 남습니다.
+  `Error`의 `Debug`는 사슬 전체를 보여 줍니다. `HttpError`의 표시·`Debug`는 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).
+  shared-rs `iris_h3`·`healthprobe`·`envutil` 오류도 같은 규칙입니다.
 - webhook 서명 헤더(`X-Iris-Timestamp`·`X-Iris-Nonce`·`X-Iris-Signature`·`X-Iris-Body-Sha256`)나 `Host`가 두 번 이상 오면 첫 값을 쓰지 않고 거부합니다.
   HTTP/2 이상 요청은 `:authority`와 `Host`가 같은 authority를 가리켜야 하고(빈 `Host`는 없는 것으로 봄), HTTP/1.1 절대 형식 요청은 요청 URI의 authority로 서명을 확인합니다.
 - `BaseUrlDialGuard`의 주소 갱신이 실패하면 TTL을 기다리지 않고 5초 뒤 다시 갱신합니다. 그동안은 이전 주소 집합을 그대로 씁니다.

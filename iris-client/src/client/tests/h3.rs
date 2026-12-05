@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::peer::{authority, serve_h3};
 use super::support::{EPOCH, EPOCH_MISMATCH, NEXT_EPOCH, Reply, Server, TOKEN, Turn, success_for};
 use crate::client::{Client, SendOptions};
-use crate::error::Sentinel;
+use crate::error::{Sentinel, chain_text};
 use crate::transport::{DialGuard, GuardError, GuardFuture};
 
 #[derive(Clone, Default)]
@@ -204,7 +204,7 @@ async fn guard_denial_is_not_sent_and_not_retried() {
         error.is_not_sent() && error.is(Sentinel::H3EgressDenied),
         "{error}"
     );
-    assert!(error.to_string().contains("blocked"), "{error}");
+    assert!(chain_text(&error).contains("blocked"), "{error}");
     assert!(!error.is_transport() && !error.is_retryable(), "{error}");
     let candidates: Vec<IpAddr> = iris_h3::resolve("localhost", 443, false)
         .await
@@ -228,7 +228,7 @@ async fn a_guarded_lookup_failure_is_not_sent() {
         .expect("client");
     let error = client.get_rooms().await.expect_err("lookup");
     assert!(
-        error.is_not_sent() && error.to_string().contains("resolve h3 dial addr"),
+        error.is_not_sent() && chain_text(&error).contains("resolve h3 dial addr"),
         "{error}"
     );
     assert_eq!(guard.seen().len(), 0);

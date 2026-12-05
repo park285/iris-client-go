@@ -45,7 +45,7 @@ impl Sentinel {
                 "iris: http1 transport is limited to loopback GET /health and /ready probes"
             }
             Self::DuplicateQueryKey => "iris: request target repeats a decoded query key",
-            Self::DeadlineExceeded => "context deadline exceeded",
+            Self::DeadlineExceeded => "iris: deadline exceeded",
             Self::MissingH3CaCertFile => "iris: H3 CA cert file is required",
             Self::Closed => "iris: client is closed",
         }
@@ -149,10 +149,7 @@ impl fmt::Display for TransportError {
             "" => "transport",
             prefix => prefix,
         };
-        match &self.cause {
-            Some(cause) => write!(f, "iris transport {prefix}: {cause}"),
-            None => write!(f, "iris transport {prefix}"),
-        }
+        write!(f, "iris transport {prefix}")
     }
 }
 
@@ -169,9 +166,7 @@ impl fmt::Debug for TransportError {
 
 impl std::error::Error for TransportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause
-            .as_ref()
-            .map(|cause| cause as &(dyn std::error::Error + 'static))
+        self.cause.as_ref().map(Error::as_source)
     }
 }
 
@@ -185,6 +180,7 @@ enum Node {
         message: String,
         cause: Foreign,
     },
+    Foreign(Foreign),
     Wrap {
         message: String,
         sources: Vec<Error>,
@@ -221,6 +217,10 @@ impl Error {
         })
     }
 
+    pub(crate) fn foreign(cause: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::from_node(Node::Foreign(Arc::new(cause)))
+    }
+
     pub(crate) fn wrap(message: impl Into<String>, sources: Vec<Self>) -> Self {
         Self::from_node(Node::Wrap {
             message: message.into(),
@@ -249,6 +249,13 @@ impl Error {
         Self::from_node(Node::Transport(error))
     }
 
+    fn as_source(&self) -> &(dyn std::error::Error + 'static) {
+        match &*self.node {
+            Node::Foreign(cause) => &**cause,
+            _ => self,
+        }
+    }
+
     fn from_node(node: Node) -> Self {
         Self {
             node: Box::new(node),
@@ -262,6 +269,7 @@ impl Error {
             Node::Transport(error) => error.is(target),
             Node::Message(_)
             | Node::Caused { .. }
+            | Node::Foreign(_)
             | Node::Wrap { .. }
             | Node::Context { .. } => false,
         };
@@ -273,7 +281,11 @@ impl Error {
             Node::Wrap { sources, .. } => sources,
             Node::Transport(error) => error.cause.as_slice(),
             Node::Context { inner, .. } => std::slice::from_ref(inner),
-            Node::Sentinel(_) | Node::Message(_) | Node::Caused { .. } | Node::Http(_) => &[],
+            Node::Sentinel(_)
+            | Node::Message(_)
+            | Node::Caused { .. }
+            | Node::Foreign(_)
+            | Node::Http(_) => &[],
         }
     }
 
@@ -362,7 +374,8 @@ impl fmt::Display for Error {
             Node::Message(message) | Node::Caused { message, .. } | Node::Wrap { message, .. } => {
                 f.write_str(message)
             }
-            Node::Context { prefix, inner } => write!(f, "{prefix}: {inner}"),
+            Node::Context { prefix, .. } => f.write_str(prefix),
+            Node::Foreign(cause) => cause.fmt(f),
             Node::Http(error) => error.fmt(f),
             Node::Transport(error) => error.fmt(f),
         }
@@ -372,7 +385,7 @@ impl fmt::Display for Error {
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Error")
-            .field("message", &self.to_string())
+            .field("message", &chain_text(self))
             .field("retryable", &self.is_retryable())
             .field("not_sent", &self.is_not_sent())
             .field("transport", &self.is_transport())
@@ -382,16 +395,29 @@ impl fmt::Debug for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if let Node::Caused { cause, .. } = &*self.node {
-            return Some(&**cause);
+        match &*self.node {
+            Node::Caused { cause, .. } => Some(&**cause),
+            Node::Foreign(cause) => cause.source(),
+            Node::Context { inner, .. } => Some(inner.as_source()),
+            Node::Transport(error) => error.cause.as_ref().map(Self::as_source),
+            Node::Wrap { sources, .. } => sources
+                .iter()
+                .find(|child| !matches!(*child.node, Node::Sentinel(_)))
+                .map(Self::as_source),
+            Node::Sentinel(_) | Node::Message(_) | Node::Http(_) => None,
         }
-        let children = self.children();
-        children
-            .iter()
-            .find(|child| !matches!(*child.node, Node::Sentinel(_)))
-            .or_else(|| children.first())
-            .map(|child| child as &(dyn std::error::Error + 'static))
     }
+}
+
+pub fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 pub fn redacted_url(raw: &str) -> String {

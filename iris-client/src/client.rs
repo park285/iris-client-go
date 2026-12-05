@@ -374,9 +374,8 @@ pub fn canonical_query(path: &str, params: &[(&str, String)]) -> String {
 }
 
 fn json_prepared(path: &str, body: &impl Serialize) -> Result<Prepared, Error> {
-    let payload = serde_json::to_vec(body).map_err(|error| {
-        Error::caused(format!("post {path}: encode request body: {error}"), error)
-    })?;
+    let payload = serde_json::to_vec(body)
+        .map_err(|error| Error::caused(format!("post {path}: encode request body"), error))?;
     Ok(Prepared {
         method: Method::POST,
         path: path.to_owned(),
