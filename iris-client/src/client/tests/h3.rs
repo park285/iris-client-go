@@ -281,15 +281,16 @@ async fn stalled_h3_response_drain_is_time_bounded() {
 }
 
 #[tokio::test]
-async fn connection_is_reused_until_close() {
+async fn connection_is_reused_until_close_and_refused_after() {
     let server = ready_server();
     let client = server.client();
     client.ping().await.expect("first ping");
     client.ping().await.expect("second ping");
     assert_eq!(server.connections(), 1);
     client.close().await;
-    client.ping().await.expect("ping after close");
-    assert_eq!(server.connections(), 2);
+    let error = client.ping().await.expect_err("ping after close");
+    assert!(error.is_transport() && !error.is_not_sent(), "{error}");
+    assert_eq!(server.connections(), 1);
 }
 
 #[tokio::test]

@@ -171,8 +171,7 @@ async fn h3_handshake_timeout() -> iris_h3::Error {
         Some(Duration::from_millis(20)),
     )
     .await
-    .err()
-    .expect("silent peer times out")
+    .expect_err("silent peer times out")
 }
 
 #[tokio::test]

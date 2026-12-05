@@ -6,16 +6,11 @@ use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer};
 
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
-    validate(bytes).map_err(serde_json::Error::custom)?;
+    jsonv::validate_bytes(bytes).map_err(serde_json::Error::custom)?;
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let value = T::deserialize(objects::Objects(&mut deserializer))?;
     deserializer.end()?;
     Ok(value)
-}
-
-fn validate(bytes: &[u8]) -> Result<(), jsonv::Invalid> {
-    let text = std::str::from_utf8(bytes).map_err(|_| jsonv::Invalid)?;
-    jsonv::validate(text)
 }
 
 #[expect(

@@ -431,12 +431,12 @@ checksum = "df3b46402a9d5adb4c86a0cf463f42e19994e3ee891101b1841f30a545cb49a9"
 [[package]]
 name = "httputil"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=f183ab113d3f41fff02b1e4ac229714f48ea74cc#f183ab113d3f41fff02b1e4ac229714f48ea74cc"
+source = "git+https://github.com/park285/shared-rs.git?rev=0d5179a7e39a3488e1323e93f2ece2f589777774#0d5179a7e39a3488e1323e93f2ece2f589777774"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "http-body",
  "http-body-util",
- "ring",
  "subtle",
 ]
 
@@ -506,7 +506,7 @@ dependencies = [
 [[package]]
 name = "iris-h3"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=f183ab113d3f41fff02b1e4ac229714f48ea74cc#f183ab113d3f41fff02b1e4ac229714f48ea74cc"
+source = "git+https://github.com/park285/shared-rs.git?rev=0d5179a7e39a3488e1323e93f2ece2f589777774#0d5179a7e39a3488e1323e93f2ece2f589777774"
 dependencies = [
  "bytes",
  "h3",
@@ -552,7 +552,7 @@ dependencies = [
 [[package]]
 name = "jsonv"
 version = "0.1.0"
-source = "git+https://github.com/park285/shared-rs.git?rev=f183ab113d3f41fff02b1e4ac229714f48ea74cc#f183ab113d3f41fff02b1e4ac229714f48ea74cc"
+source = "git+https://github.com/park285/shared-rs.git?rev=0d5179a7e39a3488e1323e93f2ece2f589777774#0d5179a7e39a3488e1323e93f2ece2f589777774"
 
 [[package]]
 name = "lazy_static"
@@ -867,7 +867,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",
