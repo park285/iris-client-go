@@ -158,9 +158,7 @@ pub fn decode_chunk(chunk: &str, requested: i64) -> Result<Vec<u8>, Error> {
         return Err(Error::message("chunkBase64 exceeds requested length"));
     }
     let decoded = Base64::decode_vec(chunk)
-        .ok()
-        .filter(|decoded| Base64::encode_string(decoded) == chunk)
-        .ok_or_else(|| Error::message("chunkBase64 must be canonical base64"))?;
+        .map_err(|_| Error::message("chunkBase64 must be canonical base64"))?;
     let length = i64::try_from(decoded.len()).unwrap_or(i64::MAX);
     if length < 1 || length > requested {
         return Err(Error::message(format!(

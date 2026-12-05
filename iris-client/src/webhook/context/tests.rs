@@ -59,7 +59,10 @@ fn duplicate_header_names_disable_the_semantic_header() {
     let message = Message {
         json: MessageJson {
             message_type: "1".to_owned(),
-            event_payload: Some(payload(r#"{"type":"a","type":"b","schemaVersion":1}"#)),
+            event_payload: Some(
+                serde_json::from_str(r#"{"type":"a","type":"b","schemaVersion":1}"#)
+                    .expect("payload"),
+            ),
             ..MessageJson::default()
         },
         ..Message::default()

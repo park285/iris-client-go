@@ -2,7 +2,9 @@
 mod tests;
 
 use std::fmt;
+use std::mem;
 
+use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 
@@ -23,6 +25,7 @@ pub struct EventPayload(Box<RawValue>);
 
 impl EventPayload {
     pub fn from_json(json: String) -> Result<Self, serde_json::Error> {
+        jsonv::validate(&json).map_err(serde_json::Error::custom)?;
         RawValue::from_string(json).map(Self)
     }
 
@@ -261,42 +264,47 @@ pub fn decode_message(body: &[u8]) -> Result<Message, Error> {
         .map_err(|failure| Error::message(failure.to_string()))
 }
 
-fn trimmed(value: &str) -> String {
-    value.trim().to_owned()
+fn trimmed(mut value: String) -> String {
+    value.truncate(value.trim_end().len());
+    let leading = value.len() - value.trim_start().len();
+    value.drain(..leading);
+    value
 }
 
-fn non_empty(value: &str) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
+fn non_empty(value: String) -> Option<String> {
+    Some(trimmed(value)).filter(|value| !value.is_empty())
 }
 
-fn normalized_mention(mention: &WebhookMention) -> WebhookMention {
+fn normalized_mention(mention: WebhookMention) -> WebhookMention {
     WebhookMention {
-        user_id: trimmed(&mention.user_id),
-        nickname: trimmed(&mention.nickname),
-        at: mention.at.clone(),
-        len: mention.len,
+        user_id: trimmed(mention.user_id),
+        nickname: trimmed(mention.nickname),
+        ..mention
     }
 }
 
 pub(super) fn build_message_json(request: WebhookRequest) -> MessageJson {
     MessageJson {
-        message_type: trimmed(&request.message_type),
-        route: trimmed(&request.route),
-        message_id: trimmed(&request.message_id),
-        chat_log_id: trimmed(&request.chat_log_id),
-        room_type: trimmed(&request.room_type),
-        room_link_id: trimmed(&request.room_link_id),
+        message_type: trimmed(request.message_type),
+        route: trimmed(request.route),
+        message_id: trimmed(request.message_id),
+        chat_log_id: trimmed(request.chat_log_id),
+        room_type: trimmed(request.room_type),
+        room_link_id: trimmed(request.room_link_id),
         source_log_id: (request.source_log_id != 0).then_some(request.source_log_id),
         source_created_at_ms: request.source_created_at_ms,
         raw_source_log_id: request.raw_source_log_id,
         source_generation_id: request.source_generation_id,
-        source_account_id: trimmed(&request.source_account_id),
-        thread_id: non_empty(&request.thread_id),
+        source_account_id: trimmed(request.source_account_id),
+        thread_id: non_empty(request.thread_id),
         thread_scope: request.thread_scope,
         is_mine: request.is_mine,
-        origin: trimmed(&request.origin),
-        mentions: request.mentions.iter().map(normalized_mention).collect(),
+        origin: trimmed(request.origin),
+        mentions: request
+            .mentions
+            .into_iter()
+            .map(normalized_mention)
+            .collect(),
         user_id: request.user_id,
         attachment: request.attachment,
         event_payload: request.event_payload,
@@ -305,9 +313,9 @@ pub(super) fn build_message_json(request: WebhookRequest) -> MessageJson {
 
 pub(super) fn build_message(mut request: WebhookRequest) -> Message {
     Message {
-        msg: std::mem::take(&mut request.text),
-        room: std::mem::take(&mut request.room),
-        sender: non_empty(&request.sender),
+        msg: mem::take(&mut request.text),
+        room: mem::take(&mut request.room),
+        sender: non_empty(mem::take(&mut request.sender)),
         json: build_message_json(request),
     }
 }
