@@ -166,7 +166,7 @@ async fn h3_handshake_timeout() -> iris_h3::Error {
     let address = silent.local_addr().expect("address");
     iris_h3::connect(
         &config,
-        address,
+        &[address],
         "localhost",
         Some(Duration::from_millis(20)),
     )
