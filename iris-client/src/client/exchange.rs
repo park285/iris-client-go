@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
+use http::uri::Authority;
 use http::{HeaderMap, HeaderValue, Method, Uri};
 use httputil::ReadError;
 use serde::Deserialize;
@@ -82,6 +83,11 @@ fn origin(scheme: &str, authority: &str) -> String {
     format!("{scheme}://{authority}")
 }
 
+fn host_port(authority: &Authority) -> &str {
+    let text = authority.as_str();
+    text.rsplit_once('@').map_or(text, |(_, host)| host)
+}
+
 pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Error> {
     if !REDIRECT_STATUSES.contains(&incoming.status) {
         return None;
@@ -94,7 +100,7 @@ pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Erro
     let to = location
         .parse::<Uri>()
         .ok()
-        .and_then(|uri| Some(origin(uri.scheme_str()?, uri.authority()?.as_str())))
+        .and_then(|uri| Some(origin(uri.scheme_str()?, host_port(uri.authority()?))))
         .unwrap_or_else(|| from.clone());
     Some(Error::message(format!(
         "iris: refusing redirect of signed request from {from:?} to {to:?}"

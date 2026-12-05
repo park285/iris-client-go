@@ -204,6 +204,24 @@ async fn signed_post_is_not_replayed_across_a_redirect() {
 }
 
 #[tokio::test]
+async fn a_refused_redirect_does_not_echo_credentials() {
+    let attacker = serve(|_| async { Reply::json(200, ACCEPTED) }).await;
+    let target = attacker.url();
+    let location = format!("{}/reply", target.replacen("://", "://user:hunter2@", 1));
+    let origin = constant(move || Reply::text(307, "").header(LOCATION, &location)).await;
+    let error = origin
+        .client()
+        .send_message("room-a", "hello", &SendOptions::default())
+        .await
+        .expect_err("redirect refused");
+    let text = error.to_string();
+    assert!(
+        !text.contains("hunter2") && text.contains(&format!("to {target:?}")),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn ping_drains_a_large_ready_body() {
     let server = serve(|_| async { Reply::text(200, vec![b'x'; LIMIT]) }).await;
     server.client().ping().await.expect("ready");

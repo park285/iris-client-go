@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::Method;
+use http::{Method, Uri};
 use serde::Serialize;
 use tokio::time::Instant;
 
@@ -40,6 +40,7 @@ pub const PATH_QUERY_MEMBER_STATS: &str = "/query/member-stats";
 pub const PATH_QUERY_RECENT_MESSAGES: &str = "/query/recent-messages";
 pub const PATH_AUTH_EPOCH: &str = "/auth/epoch";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+pub const LONGEST_WAIT: Duration = Duration::from_hours(30 * 365 * 24);
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
 const PING_DRAIN_MAX_BYTES: usize = 4 << 10;
 const CLIENT_REQUEST_ID_MIN: usize = 8;
@@ -213,6 +214,8 @@ impl ClientBuilder {
     pub const fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = if timeout.is_zero() {
             DEFAULT_TIMEOUT
+        } else if timeout.as_secs() >= LONGEST_WAIT.as_secs() {
+            LONGEST_WAIT
         } else {
             timeout
         };
@@ -269,6 +272,9 @@ impl ClientBuilder {
         }
         let base = endpoint::parse(base_url)
             .map_err(|message| Error::message(format!("iris: invalid base endpoint: {message}")))?;
+        base.as_str().parse::<Uri>().map_err(|error| {
+            Error::caused(format!("iris: invalid base endpoint: {error}"), error)
+        })?;
         let transport = self
             .select_transport(&base)
             .map_err(|error| error.context("select transport"))?;

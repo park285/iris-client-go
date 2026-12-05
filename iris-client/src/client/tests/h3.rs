@@ -1,12 +1,12 @@
 use std::future::ready;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::peer::{authority, serve_h3};
 use super::support::{EPOCH, EPOCH_MISMATCH, NEXT_EPOCH, Reply, Server, TOKEN, Turn, success_for};
-use crate::client::{Client, SendOptions};
+use crate::client::{Client, SendOptions, TransportMetrics};
 use crate::error::Sentinel;
 use crate::transport::{DialGuard, GuardError, GuardFuture};
 
@@ -297,6 +297,52 @@ async fn connection_is_reused_until_close_and_refused_after() {
     let error = client.ping().await.expect_err("ping after close");
     assert!(error.is_transport() && !error.is_not_sent(), "{error}");
     assert_eq!(server.connections(), 1);
+}
+
+#[derive(Clone, Default)]
+struct Retries(Arc<AtomicUsize>);
+
+impl TransportMetrics for Retries {
+    fn observe_reply_retry(&self, _attempt: u32, _delay: Duration) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn observe_reply_retry_after(&self, _delay: Duration) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn a_reply_after_close_fails_without_retrying() {
+    let server = serve_h3(|turn: Turn| {
+        ready(if turn.request.is_discovery() {
+            Reply::epoch(EPOCH)
+        } else {
+            success_for(&turn.request)
+        })
+    });
+    let retries = Retries::default();
+    let client = server
+        .builder()
+        .reply_retry(3)
+        .transport_metrics(retries.clone())
+        .build()
+        .expect("client");
+    let options = SendOptions {
+        client_request_id: Some("closed-client-reply".to_owned()),
+        ..SendOptions::default()
+    };
+    client
+        .send_message("room-a", "hello", &options)
+        .await
+        .expect("reply before close");
+    client.close().await;
+    let error = client
+        .send_message("room-a", "hello", &options)
+        .await
+        .expect_err("reply after close");
+    assert!(error.is_transport() && !error.is_not_sent(), "{error}");
+    assert_eq!(retries.0.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -484,6 +484,17 @@ async fn discovery_keeps_the_deployment_prefix() {
     assert!(requests[1].signed_under("/tenant/iris", EPOCH));
 }
 
+#[tokio::test]
+async fn an_unbounded_timeout_does_not_overflow_the_clock() {
+    let server = discovering(|| Reply::epoch(EPOCH)).await;
+    let client = server
+        .builder()
+        .timeout(Duration::MAX)
+        .build()
+        .expect("client");
+    client.get_rooms().await.expect("rooms");
+}
+
 static BOOTSTRAP_FAILURES: [(Answer, bool); 7] = [
     (|| Reply::json(503, "{}"), true),
     (|| Reply::json(429, "{}"), true),

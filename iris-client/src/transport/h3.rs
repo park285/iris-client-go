@@ -105,6 +105,7 @@ impl H3Transport {
                 Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
             Kind::Protocol => Error::caused(format!("iris: {error}"), error),
+            Kind::Closed => transport_failure(error).stop(),
             _ => transport_failure(error),
         }
     }

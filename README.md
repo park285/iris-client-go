@@ -168,6 +168,8 @@ Go SDK와 다른 점은 다음과 같습니다.
   실패와 guard 거부입니다.
 - HTTP/1 probe는 같은 후보를 3초 dial 기한 하나 안에서 차례로 시도합니다. 앞 주소가 응답하지 않으면 그 주소가 기한을 모두 써서 다음 주소를
   시도하지 못하고, 오류는 마지막으로 시도한 주소의 것입니다. Go `net.Dialer`는 기한을 주소별로 나누고 주소 패밀리 사이에 300 ms 뒤 대체 연결을 시작합니다.
+- `timeout`과 `DialGuardOptions`의 `ttl`·`resolve_timeout`은 30년을 넘는 값을 30년으로 줄여 씁니다(`Duration::MAX`도 받음).
+- `build()`는 `http::Uri`로 나타낼 수 없는 base URL(호스트의 `<`·`>`·`"` 등)을 거절합니다. Go는 같은 URL로 client를 만들고 첫 요청에서 실패합니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
@@ -250,7 +252,7 @@ code 없는 409는 이 보장이 없으므로 재발급 없이 종결하십시�
 보호 요청의 transport 오류는 `clientRequestId`가 있을 때만 같은 id로 재시도하며 5xx와 일반 4xx는 재시도하지
 않습니다. 보호 요청의 전송 전 확정 실패(`iris.ErrNotSent`)도 `clientRequestId`가 있을 때만 재시도하며,
 H3 egress 거부는 제외합니다. epoch 발견·갱신 또는 재생 본문 준비 실패, 오류 응답의 body 해제 실패,
-재서명 예산을 소진한 epoch 거절은 **현재 논리 호출을 종결**합니다. 일시 실패의 `ErrRetryable`은 상위 worker가 다음
+재서명 예산을 소진한 epoch 거절, `Close()`로 닫은 H3 전송의 실패(결과 불명 `iris.ErrTransport`)는 **현재 논리 호출을 종결**합니다. 일시 실패의 `ErrRetryable`은 상위 worker가 다음
 논리 호출을 판단하는 데 사용하며 SDK 내부에서 bootstrap을 다시 시도한다는 뜻이 아닙니다.
 앞선 시도가 transport 오류로 끝나 결과를 알 수 없는데 이후 시도가 위 409 code 판정 없이
 429·5xx·4xx나 준비 실패로 끝나면, SDK는 마지막 오류로 축약하지 않고 `iris.ErrTransport`(결과 불명)로

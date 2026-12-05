@@ -98,6 +98,19 @@ async fn builder_rejects_missing_values_and_bad_configuration() {
 }
 
 #[test]
+fn builder_rejects_a_base_url_no_request_can_carry() {
+    let error = Client::builder()
+        .base_url("https://iris<test>.invalid")
+        .bot_token("token")
+        .build()
+        .expect_err("host");
+    assert!(
+        error.to_string().starts_with("iris: invalid base endpoint"),
+        "{error}"
+    );
+}
+
+#[test]
 fn http1_builder_rejects_an_out_of_range_port_before_any_ping() {
     let error = Client::builder()
         .base_url("http://127.0.0.1:99999")
