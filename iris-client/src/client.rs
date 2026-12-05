@@ -22,7 +22,9 @@ use crate::endpoint::{self, BaseEndpoint};
 use crate::error::{Error, Sentinel, TransportError};
 use crate::hmac::{Signer, encode_query_component, sha256_hex};
 use crate::media;
-use crate::transport::{DialGuard, H3Settings, H3Transport, Http1Transport, Outgoing, Transport};
+use crate::transport::{
+    Body, DialGuard, H3Settings, H3Transport, Http1Transport, Outgoing, Transport,
+};
 use crate::types::{
     MediaChunkRequest, MediaChunkResponse, MemberListResponse, NicknameHistorySearchResponse,
     QueryMemberStatsRequest, QueryRecentMessagesRequest, RecentMessagesResponse, ReplyMention,
@@ -39,6 +41,7 @@ pub const PATH_QUERY_RECENT_MESSAGES: &str = "/query/recent-messages";
 pub const PATH_AUTH_EPOCH: &str = "/auth/epoch";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
+const PING_DRAIN_MAX_BYTES: usize = 4 << 10;
 const CLIENT_REQUEST_ID_MIN: usize = 8;
 const CLIENT_REQUEST_ID_MAX: usize = 160;
 const PATH_SEGMENT_MAX: usize = 160;
@@ -579,6 +582,17 @@ impl Client {
             let failure = exchange::read_error_response(PATH_READY, incoming, deadline).await;
             return Err(Error::http(failure).context("ping"));
         }
+        drain_ping_body(incoming.body, deadline).await;
         Ok(())
+    }
+}
+
+async fn drain_ping_body(mut body: Body, deadline: Instant) {
+    let mut drained = 0;
+    while drained < PING_DRAIN_MAX_BYTES {
+        match tokio::time::timeout_at(deadline, body.next()).await {
+            Ok(Ok(Some(chunk))) => drained += chunk.len(),
+            Ok(Ok(None) | Err(_)) | Err(_) => return,
+        }
     }
 }
