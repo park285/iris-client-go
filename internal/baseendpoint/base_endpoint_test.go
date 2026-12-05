@@ -31,6 +31,12 @@ func TestParseRejectsUnsafeOrAmbiguousShapes(t *testing.T) {
 		"https://iris.example?",
 		"https://iris.example?mode=h3",
 		"https://iris.example#fragment",
+		"https://iris.example/#fragment",
+		"https://iris.example/tenant#fragment",
+		"https://iris.example:",
+		"https://iris.example:0",
+		"http://127.0.0.1:99999",
+		"https://[::1]:",
 	} {
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()

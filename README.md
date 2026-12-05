@@ -412,7 +412,7 @@ shared-go의 `github.com/park285/shared-go/transport/h3` 패키지와 같은 규
 헤더 없는 `CERTIFICATE` PEM 블록만 하나 이상 담아야 하며, 블록 사이와 앞뒤의 공백 외 데이터,
 다른 종류의 블록이나 헤더가 있는 블록, 해석할 수 없는 인증서가 하나라도 있으면 거절합니다.
 
-Base endpoint는 `iris.ParseBaseEndpoint`와 모든 client 생성 경로에서 같은 문법으로 검증합니다. 절대 `http`/`https` URL과 host가 필요하며 opaque URL, userinfo, query, fragment는 허용하지 않습니다. 끝의 `/`만 제거하고 `/tenant/iris` 같은 deployment prefix는 보존합니다. 실제 요청 URL에는 고정 API route를 prefix 뒤에 한 번 붙이지만 HMAC canonical target은 계속 `/reply` 같은 API route만 사용합니다.
+Base endpoint는 `iris.ParseBaseEndpoint`와 모든 client 생성 경로에서 같은 문법으로 검증합니다. 절대 `http`/`https` URL과 host가 필요하며 opaque URL, userinfo, query, fragment(경로 뒤 `#…` 포함)는 허용하지 않습니다. 포트를 쓰면 1~65535여야 하고 빈 포트(`host:`)는 거절합니다. Rust `iris-client`는 IPv6 zone(`[fe80::1%25eth0]`)도 거절합니다. 끝의 `/`만 제거하고 `/tenant/iris` 같은 deployment prefix는 보존합니다. 실제 요청 URL에는 고정 API route를 prefix 뒤에 한 번 붙이지만 HMAC canonical target은 계속 `/reply` 같은 API route만 사용합니다.
 
 ```go
 c, err := iris.NewClient(

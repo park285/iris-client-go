@@ -3,6 +3,7 @@ mod tests;
 
 use std::fmt::Write;
 use std::net::IpAddr;
+use std::num::NonZeroU16;
 
 use crate::error::Error;
 
@@ -393,6 +394,9 @@ pub fn parse(raw: &str) -> Result<BaseEndpoint, String> {
         UrlError::Malformed => "base endpoint is malformed".to_owned(),
     })?;
     validate(&url)?;
+    if trimmed.contains('#') {
+        return Err("base endpoint must not include a fragment".to_owned());
+    }
     let normalized = trimmed.trim_end_matches('/');
     let url = parse_request_uri(normalized)
         .map_err(|_| "normalized base endpoint is malformed".to_owned())?;
@@ -411,6 +415,15 @@ fn validate(url: &GoUrl) -> Result<(), String> {
     }
     if url.host.is_empty() || url.hostname().is_empty() {
         return Err("base endpoint must include a host".to_owned());
+    }
+    if split_host_port(&url.host)
+        .1
+        .is_some_and(|port| port.parse::<NonZeroU16>().is_err())
+    {
+        return Err("base endpoint port must be between 1 and 65535".to_owned());
+    }
+    if url.host.starts_with('[') && url.hostname().contains('%') {
+        return Err("base endpoint must not include an IPv6 zone".to_owned());
     }
     if url.user {
         return Err("base endpoint must not include userinfo".to_owned());

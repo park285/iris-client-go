@@ -89,6 +89,22 @@ async fn builder_rejects_missing_values_and_bad_configuration() {
     }
 }
 
+#[test]
+fn http1_builder_rejects_an_out_of_range_port_before_any_ping() {
+    let error = Client::builder()
+        .base_url("http://127.0.0.1:99999")
+        .bot_token("token")
+        .transport(TransportKind::Http1)
+        .build()
+        .expect_err("port");
+    assert!(
+        error
+            .to_string()
+            .contains("port must be between 1 and 65535"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn builder_reports_missing_and_empty_ca_files() {
     let missing = Client::builder()
