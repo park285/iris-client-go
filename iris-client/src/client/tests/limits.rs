@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use http::header::{LOCATION, RETRY_AFTER};
 
+use super::queries::media_request;
 use super::support::{ACCEPTED, Reply, Server, Turn, constant, serve, serve_protected};
 use crate::client::SendOptions;
 use crate::error::{Error, Sentinel};
@@ -161,6 +162,34 @@ async fn reply_decode_failures_are_transport_errors() {
 }
 
 #[tokio::test]
+async fn interrupted_query_and_media_bodies_are_retryable_transport_errors() {
+    let status =
+        serve_protected(|_| async { Reply::json(200, r#"{"requestId":"#).failing() }).await;
+    let media =
+        serve_protected(|_| async { Reply::json(200, r#"{"totalLength":"#).failing() }).await;
+    let fetched = media
+        .client()
+        .fetch_media_chunk(&media_request("message-1"))
+        .await
+        .map(drop);
+    let errors =
+        [status_of(&status).await, fetched].map(|outcome| outcome.expect_err("interrupted"));
+    for error in errors {
+        let idempotent = error
+            .transport_error()
+            .map(|transport| transport.idempotent);
+        assert!(idempotent == Some(true) && error.is_retryable(), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_query_bodies_stay_permanent() {
+    let server = serve_protected(|_| async { Reply::json(200, r#"{"requestId":1}"#) }).await;
+    let error = status_of(&server).await.expect_err("malformed");
+    assert!(!error.is_transport() && !error.is_retryable(), "{error}");
+}
+
+#[tokio::test]
 async fn signed_post_is_not_replayed_across_a_redirect() {
     let attacker = serve(|_| async { Reply::json(200, ACCEPTED) }).await;
     let location = format!("{}/reply", attacker.url());
@@ -253,7 +282,7 @@ async fn conflict(body: String) -> Error {
 async fn error_code_is_read_before_truncation_and_redaction() {
     let raw = r#"{"message":"request failed","code":"CLIENT_REQUEST_ID_FAILED"}"#;
     let error = conflict(raw.to_owned()).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_FAILED");
+    assert_eq!(error.http_error_code(), Some("CLIENT_REQUEST_ID_FAILED"));
     assert_eq!(
         error.http_error().map(|failure| failure.body.as_str()),
         Some(raw)
@@ -263,7 +292,10 @@ async fn error_code_is_read_before_truncation_and_redaction() {
         "x".repeat(640)
     );
     let error = conflict(long).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_OUTCOME_UNKNOWN");
+    assert_eq!(
+        error.http_error_code(),
+        Some("CLIENT_REQUEST_ID_OUTCOME_UNKNOWN")
+    );
     assert!(
         error
             .http_error()
@@ -271,7 +303,7 @@ async fn error_code_is_read_before_truncation_and_redaction() {
     );
     let secret = r#"{"message":"Authorization: private-value","code":"CLIENT_REQUEST_ID_FAILED"}"#;
     let error = conflict(secret.to_owned()).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_FAILED");
+    assert_eq!(error.http_error_code(), Some("CLIENT_REQUEST_ID_FAILED"));
     assert!(!error.to_string().contains("private-value"), "{error}");
 }
 
@@ -280,11 +312,7 @@ async fn error_code_requires_a_complete_in_budget_body() {
     let document = r#"{"code":"CLIENT_REQUEST_ID_FAILED"}"#;
     for (size, complete) in [(65_535, true), (65_536, true), (65_537, false)] {
         let body = format!("{document}{}", " ".repeat(size - document.len()));
-        let expected = if complete {
-            "CLIENT_REQUEST_ID_FAILED"
-        } else {
-            ""
-        };
+        let expected = complete.then_some("CLIENT_REQUEST_ID_FAILED");
         assert_eq!(conflict(body).await.http_error_code(), expected, "{size}");
     }
     let server = serve_protected(|_| async {
@@ -296,7 +324,7 @@ async fn error_code_requires_a_complete_in_budget_body() {
         .send_message("room-a", "hello", &SendOptions::default())
         .await
         .expect_err("conflict");
-    assert_eq!(error.http_error_code(), "");
+    assert_eq!(error.http_error_code(), None);
     assert_eq!(
         error.http_error().map(|failure| failure.status),
         Some(409),
@@ -314,7 +342,7 @@ async fn retry_after_header_is_kept_on_the_error() {
     .await;
     let error = server.client().get_rooms().await.expect_err("rate limited");
     assert_eq!(
-        error.http_error().map(|failure| failure.retry_after),
+        error.http_error().and_then(|failure| failure.retry_after),
         Some(Duration::from_secs(3))
     );
 }

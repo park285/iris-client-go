@@ -45,7 +45,7 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	target := strings.TrimSpace(e.URL)
+	target := redactedURLForError(e.URL)
 	if target == "" {
 		target = "request"
 	}
@@ -79,7 +79,7 @@ func (e *HTTPError) Is(target error) bool {
 func (e *HTTPError) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Int("StatusCode", e.StatusCode),
-		slog.String("URL", e.URL),
+		slog.String("URL", redactedURLForError(e.URL)),
 		slog.String("Code", e.code),
 		slog.String("Body", redactSensitiveTokens(e.Body)),
 	)

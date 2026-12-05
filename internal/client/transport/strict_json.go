@@ -35,7 +35,12 @@ func (c *APIClient) postStrictJSON[T any](ctx context.Context, path string, body
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, strictJSONResponseMaxBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("decode %s response: read body: %w", path, err)
+		return nil, &TransportError{
+			Op:         "post",
+			URL:        path,
+			Err:        fmt.Errorf("decode %s response: read body: %w", path, err),
+			Idempotent: true,
+		}
 	}
 
 	if len(bodyBytes) > strictJSONResponseMaxBytes {

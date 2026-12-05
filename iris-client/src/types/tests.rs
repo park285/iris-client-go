@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use super::{
     MediaChunkResponse, MediaMetadata, MemberListResponse, MemberNicknameUpdatedEvent,
@@ -218,7 +219,7 @@ fn nickname_history_search_response_decodes() {
 fn recent_messages_request_omits_empty_filters() {
     let request = QueryRecentMessagesRequest {
         chat_id: 1,
-        limit: 50,
+        limit: NonZeroU32::new(50),
         ..QueryRecentMessagesRequest::default()
     };
     assert_eq!(

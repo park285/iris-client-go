@@ -278,6 +278,33 @@ fn message_json_trims_identity_fields_without_thread_fallback() {
 }
 
 #[test]
+fn message_json_trims_unicode_space_and_keeps_inner_text() {
+    let value = WebhookRequest {
+        route: "\u{3000} default \t".to_owned(),
+        origin: " WRITE ".to_owned(),
+        thread_id: " \n ".to_owned(),
+        ..request("m", "hi")
+    };
+    let json = build_message_json(value);
+    assert_eq!(
+        (json.route.as_str(), json.origin.as_str(), json.thread_id),
+        ("default", "WRITE", None)
+    );
+}
+
+#[test]
+fn event_payload_rejects_json_the_webhook_decoder_rejects() {
+    for raw in [r#"{"a":1,"a":2}"#, r#"{"a":"\ud800"}"#, "[1,]"] {
+        assert!(EventPayload::from_json(raw.to_owned()).is_err(), "{raw}");
+    }
+    let accepted = EventPayload::from_json(r#" {"a":[1,{"b":null}]} "#.to_owned());
+    assert_eq!(
+        accepted.as_ref().map(EventPayload::get).ok(),
+        Some(r#"{"a":[1,{"b":null}]}"#)
+    );
+}
+
+#[test]
 fn null_event_payload_is_kept_as_raw_null() {
     let decoded: WebhookRequest = crate::json::decode(
         br#"{"messageId":"m","text":"hi","room":"r","userId":"u","eventPayload":null}"#,

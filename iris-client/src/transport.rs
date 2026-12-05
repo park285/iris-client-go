@@ -4,9 +4,13 @@ mod http1;
 use std::fmt;
 use std::future::Future;
 use std::mem::DropGuard;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::{HeaderMap, Method};
+use http_body::{Frame, SizeHint};
+use http_body_util::BodyExt;
 use tokio::task::JoinHandle;
 
 pub use self::h3::{H3Settings, H3Transport, is_loopback_host};
@@ -28,6 +32,8 @@ impl Outgoing {
     }
 }
 
+type FramePoll = Poll<Option<Result<Frame<Bytes>, Error>>>;
+
 pub struct Incoming {
     pub status: u16,
     pub headers: HeaderMap,
@@ -41,9 +47,30 @@ pub enum Body {
 
 impl Body {
     pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Error> {
+        while let Some(frame) = self.frame().await {
+            if let Ok(data) = frame?.into_data() {
+                return Ok(Some(data));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl http_body::Body for Body {
+    type Data = Bytes;
+    type Error = Error;
+
+    fn poll_frame(self: Pin<&mut Self>, context: &mut Context<'_>) -> FramePoll {
+        match self.get_mut() {
+            Self::H3(stream) => stream.poll_frame(context),
+            Self::Http1(stream) => stream.poll_frame(context),
+        }
+    }
+
+    fn size_hint(&self) -> SizeHint {
         match self {
-            Self::H3(stream) => stream.next().await,
-            Self::Http1(stream) => stream.next().await,
+            Self::H3(stream) => stream.size_hint(),
+            Self::Http1(stream) => stream.size_hint(),
         }
     }
 }
@@ -87,6 +114,6 @@ pub fn spawn_driver(task: impl Future<Output = ()> + Send + 'static) -> Driver {
     DropGuard::new(tokio::spawn(task), |handle| handle.abort())
 }
 
-pub fn transport_failure(error: &impl fmt::Display) -> Error {
-    Error::message(error.to_string())
+pub fn transport_failure(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::caused(error.to_string(), error)
 }

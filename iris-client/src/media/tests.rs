@@ -109,6 +109,18 @@ static RESPONSE_CASES: &[ResponseCase] = &[
         |r, _| r.chunk_base64 = "AAF=".to_owned(),
         "canonical base64",
     ),
+    (
+        |r, _| r.chunk_base64 = "AA=E".to_owned(),
+        "canonical base64",
+    ),
+    (
+        |r, _| r.chunk_base64 = "AAE\n".to_owned(),
+        "canonical base64",
+    ),
+    (
+        |r, _| r.chunk_base64 = "AA-_".to_owned(),
+        "canonical base64",
+    ),
     (|_, q| q.length = 1, "decoded chunk length must be between"),
     (|r, _| r.total_length = 1, "beyond totalLength"),
     (|r, _| r.total_length = 3, "eof does not match"),

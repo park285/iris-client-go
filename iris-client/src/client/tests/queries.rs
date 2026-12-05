@@ -131,7 +131,23 @@ async fn reply_status_reads_the_queried_request() {
     assert!(error.to_string().contains("404"), "{error}");
 }
 
-fn media_request(message_id: &str) -> MediaChunkRequest {
+#[tokio::test]
+async fn error_messages_omit_the_request_query() {
+    let failing = constant(|| Reply::text(500, "boom")).await;
+    let error = failing
+        .client()
+        .search_nickname_history_exact(1, "secret-nickname", NonZeroU32::new(5))
+        .await
+        .expect_err("500");
+    let text = error.to_string();
+    assert!(!text.contains("secret-nickname"), "{text}");
+    assert!(
+        text.contains("/rooms/1/nickname-history/search returned 500: boom"),
+        "{text}"
+    );
+}
+
+pub(super) fn media_request(message_id: &str) -> MediaChunkRequest {
     MediaChunkRequest {
         message_id: message_id.to_owned(),
         source_generation_id: 0,

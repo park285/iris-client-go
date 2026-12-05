@@ -1,21 +1,21 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bytes::Bytes;
 use http::{HeaderMap, Method};
+use httputil::ReadError;
 use serde::Deserialize;
 use tokio::time::Instant;
 
-use super::exchange::{append_capped, bounded, retry_after_of};
+use super::exchange::{bounded, read_capped, retry_after_of};
 use super::{Inner, PATH_AUTH_EPOCH};
 use crate::error::{AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError};
 use crate::json;
-use crate::transport::{Body, Outgoing};
+use crate::transport::Outgoing;
 
 const RESPONSE_MAX_BYTES: usize = 1024;
 
 #[derive(Default)]
 pub struct Epoch {
-    value: Mutex<String>,
+    value: Mutex<Option<Arc<str>>>,
     loading: tokio::sync::Mutex<()>,
 }
 
@@ -50,35 +50,28 @@ fn transport_error(op: &str, cause: Error) -> Error {
 }
 
 impl Epoch {
-    fn current(&self) -> Option<String> {
-        let value = self
-            .value
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (!value.is_empty()).then(|| value.clone())
+    fn value(&self) -> MutexGuard<'_, Option<Arc<str>>> {
+        self.value.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn store(&self, epoch: &str) {
-        let mut value = self
-            .value
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        epoch.clone_into(&mut value);
+    fn current(&self) -> Option<Arc<str>> {
+        self.value().clone()
+    }
+
+    fn store(&self, epoch: &Arc<str>) {
+        *self.value() = Some(Arc::clone(epoch));
     }
 
     fn forget(&self, used: &str) {
-        let mut value = self
-            .value
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *value == used {
-            value.clear();
+        let mut value = self.value();
+        if value.as_deref() == Some(used) {
+            *value = None;
         }
     }
 }
 
 impl Inner {
-    pub(crate) async fn auth_epoch(&self, deadline: Instant) -> Result<String, Error> {
+    pub(crate) async fn auth_epoch(&self, deadline: Instant) -> Result<Arc<str>, Error> {
         if Instant::now() >= deadline {
             let error = Error::sentinel(Sentinel::DeadlineExceeded);
             return Err(transport_error("discover authentication epoch", error));
@@ -94,6 +87,7 @@ impl Inner {
         }
         match self.fetch_auth_epoch(deadline).await {
             Ok(value) => {
+                let value = Arc::from(value);
                 self.epoch.store(&value);
                 Ok(value)
             }
@@ -125,12 +119,15 @@ impl Inner {
                 url: PATH_AUTH_EPOCH.to_owned(),
                 retry_after: retry_after_of(&incoming.headers),
                 body: String::new(),
-                code: String::new(),
+                code: None,
             }));
         }
-        let payload = read_limited(&mut incoming.body, deadline)
+        let payload = read_capped(&mut incoming.body, deadline, RESPONSE_MAX_BYTES)
             .await
-            .map_err(|error| transport_error("read authentication epoch", error))?;
+            .map_err(|error| match error {
+                ReadError::TooLarge { .. } => Error::sentinel(Sentinel::ResponseTooLarge),
+                ReadError::Body(error) => transport_error("read authentication epoch", error),
+            })?;
         parse_epoch(&payload)
     }
 
@@ -140,7 +137,7 @@ impl Inner {
         error: &HttpError,
         refreshed: &mut bool,
     ) -> bool {
-        if error.status != 401 || error.code() != AUTH_EPOCH_MISMATCH_CODE {
+        if error.status != 401 || error.code() != Some(AUTH_EPOCH_MISMATCH_CODE) {
             return false;
         }
         let Some((used, _)) = nonce.split_once('.') else {
@@ -154,21 +151,7 @@ impl Inner {
     }
 }
 
-async fn read_limited(body: &mut Body, deadline: Instant) -> Result<Bytes, Error> {
-    let mut payload = Vec::new();
-    while payload.len() <= RESPONSE_MAX_BYTES {
-        match bounded(deadline, body.next()).await? {
-            Some(chunk) => append_capped(&mut payload, &chunk, RESPONSE_MAX_BYTES),
-            None => break,
-        }
-    }
-    Ok(Bytes::from(payload))
-}
-
 fn parse_epoch(payload: &[u8]) -> Result<String, Error> {
-    if payload.len() > RESPONSE_MAX_BYTES {
-        return Err(Error::sentinel(Sentinel::ResponseTooLarge));
-    }
     let document: EpochDocument =
         json::decode(payload).map_err(|_| Error::message("invalid authentication epoch JSON"))?;
     if !valid_epoch(&document.epoch) {

@@ -31,7 +31,11 @@ fn error_code_accepts_bounded_token_values() {
         (format!(r#"{{"code":"{longest}"}}"#), longest.as_str()),
     ];
     for (body, expected) in &cases {
-        assert_eq!(parse_http_error_code(body.as_bytes()), *expected, "{body}");
+        assert_eq!(
+            parse_http_error_code(body.as_bytes()).as_deref(),
+            Some(*expected),
+            "{body}"
+        );
     }
 }
 
@@ -50,7 +54,7 @@ fn error_code_rejects_low_trust_values() {
         r#"{"code":"AUTH_EPOCH_MISMATCH\n"}"#,
     ];
     for body in cases {
-        assert_eq!(parse_http_error_code(body.as_bytes()), "", "{body}");
+        assert_eq!(parse_http_error_code(body.as_bytes()), None, "{body}");
     }
 }
 
@@ -60,4 +64,28 @@ fn error_body_is_capped_redacted_and_trimmed() {
     let redacted = truncate_error_body(b"error context Bearer abcdef1234567890 trailing");
     assert!(!redacted.contains("abcdef1234567890"), "{redacted}");
     assert_eq!(truncate_error_body(b"  boom \n"), "boom");
+}
+
+#[test]
+fn error_body_cuts_before_a_split_character() {
+    let body = format!("{}한글", "x".repeat(511));
+    assert_eq!(truncate_error_body(body.as_bytes()), "x".repeat(511));
+    let invalid = [b"bad ".as_slice(), &[0xff], b" body"].concat();
+    assert_eq!(truncate_error_body(&invalid), "bad \u{fffd} body");
+}
+
+#[test]
+fn an_uncut_body_keeps_its_trailing_incomplete_sequence_lossily() {
+    assert_eq!(truncate_error_body(b"bad \xed\x95"), "bad \u{fffd}");
+}
+
+#[test]
+fn a_cut_after_an_invalid_byte_still_drops_the_split_character() {
+    let mut body = b"bad \xff ".to_vec();
+    body.resize(510, b'x');
+    body.extend_from_slice("한".as_bytes());
+    assert_eq!(
+        truncate_error_body(&body),
+        format!("bad \u{fffd} {}", "x".repeat(504))
+    );
 }

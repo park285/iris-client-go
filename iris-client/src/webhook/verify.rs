@@ -4,11 +4,11 @@ mod tests;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::uri::{Authority, PathAndQuery};
-use http::{HeaderMap, HeaderName, HeaderValue, Uri, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Uri, Version, header};
 
 use crate::hmac::{
     IRIS_BODY_SHA256, IRIS_MESSAGE_ID, IRIS_NONCE, IRIS_SIGNATURE, IRIS_SIGNATURE_VERSION,
-    IRIS_TIMESTAMP, SIGNATURE_VERSION_V3, normalize_message_id,
+    IRIS_TIMESTAMP, SIGNATURE_VERSION_V3, normalize_message_id, same_authority,
 };
 
 const NANOS_PER_MILLI: i128 = 1_000_000;
@@ -63,9 +63,8 @@ pub(super) fn has_signature_headers(headers: &HeaderMap) -> bool {
     .any(|name| headers.get(name).is_some_and(|value| !value.is_empty()))
 }
 
-pub(super) fn first_value<'a>(headers: &'a HeaderMap, name: &HeaderName) -> &'a str {
-    headers
-        .get(name)
+pub(super) fn unique_value<'a>(headers: &'a HeaderMap, name: &HeaderName) -> &'a str {
+    single_value(headers, name)
         .and_then(header_text)
         .map_or("", str::trim)
 }
@@ -107,8 +106,31 @@ pub(super) fn request_target(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", PathAndQuery::as_str)
 }
 
-pub(super) fn request_authority<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<&'a str> {
-    uri.authority()
-        .map(Authority::as_str)
-        .or_else(|| headers.get(header::HOST).and_then(header_text))
+pub(super) fn request_authority<'a>(
+    uri: &'a Uri,
+    version: Version,
+    headers: &'a HeaderMap,
+) -> Option<&'a str> {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = hosts.next();
+    if hosts.next().is_some() {
+        return None;
+    }
+    let host = match host {
+        Some(value) => Some(header_text(value)?),
+        None => None,
+    };
+    let Some(authority) = uri.authority().map(Authority::as_str) else {
+        return host;
+    };
+    match host {
+        Some(host)
+            if !host.is_empty()
+                && version >= Version::HTTP_2
+                && !same_authority(authority, host) =>
+        {
+            None
+        }
+        _ => Some(authority),
+    }
 }

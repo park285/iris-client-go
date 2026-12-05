@@ -14,17 +14,23 @@ fn rate_limited(retry_after: Duration) -> Error {
     Error::http(HttpError {
         status: 429,
         url: "/reply".to_owned(),
-        retry_after,
+        retry_after: Some(retry_after),
         body: String::new(),
-        code: String::new(),
+        code: None,
     })
     .context("wrapped")
 }
 
 #[test]
 fn retry_after_reads_seconds_and_saturates_overflow() {
-    assert_eq!(parse_retry_after("3", UNIX_EPOCH), Duration::from_secs(3));
-    assert_eq!(parse_retry_after(" 3 ", UNIX_EPOCH), Duration::from_secs(3));
+    assert_eq!(
+        parse_retry_after("3", UNIX_EPOCH),
+        Some(Duration::from_secs(3))
+    );
+    assert_eq!(
+        parse_retry_after(" 3 ", UNIX_EPOCH),
+        Some(Duration::from_secs(3))
+    );
     for overflow in [
         "9223372036854775807",
         "9223372036854775808",
@@ -32,7 +38,7 @@ fn retry_after_reads_seconds_and_saturates_overflow() {
     ] {
         assert_eq!(
             parse_retry_after(overflow, UNIX_EPOCH),
-            MAX_RETRY_AFTER,
+            Some(MAX_RETRY_AFTER),
             "{overflow}"
         );
     }
@@ -42,7 +48,11 @@ fn retry_after_reads_seconds_and_saturates_overflow() {
 fn retry_after_reads_http_dates() {
     let now = june_eighth();
     let value = httpdate::fmt_http_date(now + Duration::from_secs(2));
-    assert_eq!(parse_retry_after(&value, now), Duration::from_secs(2));
+    assert_eq!(parse_retry_after(&value, now), Some(Duration::from_secs(2)));
+    assert_eq!(
+        parse_retry_after("Fri, 31 Dec 9999 23:59:59 GMT", now),
+        Some(MAX_RETRY_AFTER)
+    );
 }
 
 #[test]
@@ -56,7 +66,7 @@ fn retry_after_ignores_invalid_and_past_values() {
         "Sun, 07 Jun 2026 23:59:59 UTC",
         "Sun, 07 Jun 2026 23:59:59 GMT",
     ] {
-        assert_eq!(parse_retry_after(value, now), Duration::ZERO, "{value}");
+        assert_eq!(parse_retry_after(value, now), None, "{value}");
     }
 }
 

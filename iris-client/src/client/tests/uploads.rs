@@ -132,7 +132,7 @@ async fn image_format_errors_precede_transport() {
         ),
         (
             client
-                .send_multiple_images("room-a", vec![Bytes::from_static(PNG), garbage], &plain)
+                .send_multiple_images("room-a", &[Bytes::from_static(PNG), garbage], &plain)
                 .await
                 .err(),
             "image 1: iris: unrecognized image format",
@@ -245,7 +245,7 @@ async fn multiple_images_keep_order_and_thread() {
         .client()
         .send_multiple_images(
             "room-c",
-            vec![first.clone(), second.clone()],
+            &[first.clone(), second.clone()],
             &options(None, Some("999")),
         )
         .await

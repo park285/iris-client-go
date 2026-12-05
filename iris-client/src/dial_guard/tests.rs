@@ -338,6 +338,31 @@ async fn initial_resolve_failure_is_reported() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_failed_refresh_is_retried_after_a_short_delay() {
+    let script = Script::new([
+        Answer::Ips(vec![ip(42)]),
+        Answer::Fail("temporary DNS failure"),
+        Answer::Ips(vec![ip(43)]),
+    ]);
+    let guard = guard(&script).await;
+    expire().await;
+    guard.allow(ip(42)).await.expect("stale IP");
+    script.reach(2).await;
+    yield_now().await;
+    guard
+        .allow(ip(43))
+        .await
+        .expect_err("denied inside the retry delay");
+    assert_eq!(script.calls(), 2);
+    tokio::time::advance(Duration::from_secs(5)).await;
+    guard
+        .allow(ip(43))
+        .await
+        .expect("refreshed after the delay");
+    assert_eq!(script.calls(), 3);
+}
+
+#[tokio::test(start_paused = true)]
 async fn expired_denial_refreshes_synchronously() {
     let script = Script::new([Answer::Ips(vec![ip(90)]), Answer::Ips(vec![ip(91)])]);
     let guard = guard(&script).await;

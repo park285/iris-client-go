@@ -2,6 +2,7 @@
 mod tests;
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -244,18 +245,18 @@ pub struct QueryMemberStatsRequest {
     pub chat_id: i64,
     #[serde(skip_serializing_if = "is_empty_text")]
     pub period: Option<String>,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub limit: i64,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub min_messages: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_messages: Option<NonZeroU32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryRecentMessagesRequest {
     pub chat_id: i64,
-    #[serde(skip_serializing_if = "is_zero")]
-    pub limit: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<NonZeroU32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

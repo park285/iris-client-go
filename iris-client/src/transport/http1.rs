@@ -8,15 +8,14 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{CONTENT_LENGTH, HOST};
+use http::header::{CONNECTION, CONTENT_LENGTH, HOST};
 use http::{HeaderValue, Uri};
-use http_body::{Frame, SizeHint};
-use http_body_util::BodyExt;
+use http_body::{Body as _, Frame, SizeHint};
 use hyper::body::Incoming as HyperBody;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
-use super::{Body, Driver, Incoming, Outgoing, spawn_driver, transport_failure};
+use super::{Body, Driver, FramePoll, Incoming, Outgoing, spawn_driver, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::Error;
 
@@ -33,16 +32,14 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Error> {
-        loop {
-            let Some(frame) = self.inner.frame().await else {
-                return Ok(None);
-            };
-            let frame = frame.map_err(|error| transport_failure(&error))?;
-            if let Ok(data) = frame.into_data() {
-                return Ok(Some(data));
-            }
-        }
+    pub(crate) fn poll_frame(&mut self, context: &mut Context<'_>) -> FramePoll {
+        Pin::new(&mut self.inner)
+            .poll_frame(context)
+            .map_err(transport_failure)
+    }
+
+    pub(crate) fn size_hint(&self) -> SizeHint {
+        http_body::Body::size_hint(&self.inner)
     }
 }
 
@@ -94,11 +91,11 @@ impl Http1Transport {
         let port = port_of(base)?;
         let address = iris_h3::resolve(base.hostname(), port, base.host().starts_with('['))
             .await
-            .map_err(|error| transport_failure(&error))?;
+            .map_err(transport_failure)?;
         tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(address))
             .await
             .map_err(|_| Error::message(format!("dial tcp {address}: i/o timeout")))?
-            .map_err(|error| Error::message(format!("dial tcp {address}: {error}")))
+            .map_err(|error| Error::caused(format!("dial tcp {address}: {error}"), error))
     }
 
     pub(crate) async fn send(
@@ -109,7 +106,7 @@ impl Http1Transport {
         let stream = Self::connect(base).await?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
-            .map_err(|error| transport_failure(&error))?;
+            .map_err(transport_failure)?;
         let driver = spawn_driver(async move {
             let _ = connection.await;
         });
@@ -117,7 +114,7 @@ impl Http1Transport {
         let response = tokio::time::timeout(HEADER_TIMEOUT, sender.send_request(message))
             .await
             .map_err(|_| Error::message("timeout awaiting response headers"))?
-            .map_err(|error| transport_failure(&error))?;
+            .map_err(transport_failure)?;
         let (parts, body) = response.into_parts();
         Ok(Incoming {
             status: parts.status.as_u16(),
@@ -133,7 +130,7 @@ impl Http1Transport {
 fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<Chunks>, Error> {
     let target: Uri = format!("{}{}", base.path(), request.target)
         .parse()
-        .map_err(|error| Error::message(format!("build iris request: {error}")))?;
+        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
     let length = request.body_length();
     let mut message = http::Request::new(Chunks {
         chunks: request.body.iter().cloned().collect(),
@@ -143,8 +140,11 @@ fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<Chun
     *message.uri_mut() = target;
     *message.headers_mut() = request.headers.clone();
     let host = HeaderValue::from_str(base.host())
-        .map_err(|error| Error::message(format!("build iris request: {error}")))?;
+        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
     message.headers_mut().insert(HOST, host);
+    message
+        .headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("close"));
     if length > 0 {
         message
             .headers_mut()

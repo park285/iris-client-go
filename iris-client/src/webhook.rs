@@ -3,6 +3,8 @@ mod context;
 mod handler;
 mod lifecycle;
 mod message;
+#[cfg(test)]
+mod tests;
 mod verify;
 
 pub use self::context::MessageContext;
@@ -25,6 +27,14 @@ pub const MESSAGE_TYPE_MULTI_PHOTO: &str = "27";
 pub const ROOM_TYPE_DIRECT_CHAT: &str = "DirectChat";
 pub const ROOM_TYPE_MULTI_CHAT: &str = "MultiChat";
 pub const OPEN_CHAT_ROOM_TYPE_PREFIX: &str = "O";
+
+pub fn is_open_chat(room_type: &str, room_link_id: &str) -> bool {
+    !room_link_id.trim().is_empty()
+        || room_type
+            .trim()
+            .get(..OPEN_CHAT_ROOM_TYPE_PREFIX.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(OPEN_CHAT_ROOM_TYPE_PREFIX))
+}
 
 pub const MAX_REFERENCED_IMAGES: usize = 10;
 pub const MAX_REFERENCED_IMAGE_URL_BYTES: usize = 2048;

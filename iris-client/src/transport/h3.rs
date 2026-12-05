@@ -3,15 +3,17 @@ mod tests;
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Context;
 use std::time::Duration;
 
-use bytes::Bytes;
 use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, Uri};
+use http_body::{Body as _, SizeHint};
 use iris_h3::{Client, ClientOptions, Kind, QuicSettings, RecvBody, Roots};
 
-use super::{Body, DialGuard, Incoming, Outgoing, transport_failure};
+use super::{Body, DialGuard, FramePoll, Incoming, Outgoing, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::{Error, Sentinel};
 
@@ -33,17 +35,20 @@ pub struct H3Transport {
 pub struct Stream(RecvBody);
 
 impl Stream {
-    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Error> {
-        self.0
-            .next()
-            .await
-            .map_err(|error| transport_failure(&error))
+    pub(crate) fn poll_frame(&mut self, context: &mut Context<'_>) -> FramePoll {
+        Pin::new(&mut self.0)
+            .poll_frame(context)
+            .map_err(transport_failure)
+    }
+
+    pub(crate) fn size_hint(&self) -> SizeHint {
+        http_body::Body::size_hint(&self.0)
     }
 }
 
 fn load_roots(ca_file: Option<&Path>) -> Result<Roots, Error> {
     let ca_file = ca_file.ok_or_else(|| Error::sentinel(Sentinel::MissingH3CaCertFile))?;
-    iris_h3::load_roots(ca_file).map_err(|error| Error::message(format!("iris: {error}")))
+    iris_h3::load_roots(ca_file).map_err(|error| Error::caused(format!("iris: {error}"), error))
 }
 
 pub fn join_host_port(host: &str, port: u16) -> String {
@@ -64,8 +69,8 @@ fn port_of(base: &BaseEndpoint) -> Result<u16, Error> {
 impl H3Transport {
     pub(crate) fn new(settings: H3Settings<'_>, base: &BaseEndpoint) -> Result<Self, Error> {
         let roots = load_roots(settings.ca_file)?;
-        let config = iris_h3::client_config(&roots, QuicSettings::STACK)
-            .map_err(|error| transport_failure(&error))?;
+        let config =
+            iris_h3::client_config(&roots, QuicSettings::STACK).map_err(transport_failure)?;
         let port = port_of(base)?;
         let options = ClientOptions {
             host: base.hostname().to_owned(),
@@ -81,25 +86,25 @@ impl H3Transport {
         })
     }
 
-    fn failure(&self, error: &iris_h3::Error) -> Error {
+    fn failure(&self, error: iris_h3::Error) -> Error {
         let authority = &self.authority;
         let denied = || Error::sentinel(Sentinel::H3EgressDenied);
         match error.kind() {
-            Kind::Resolve if self.guarded => Error::not_sent(
-                &format!("resolve h3 dial addr {authority}: {error}"),
-                vec![Error::message(error.to_string())],
-            ),
+            Kind::Resolve if self.guarded => {
+                let message = format!("resolve h3 dial addr {authority}: {error}");
+                Error::not_sent(&message, vec![transport_failure(error)])
+            }
             Kind::Unusable => {
                 let denied = denied();
                 let message = format!("{denied}: reject h3 dial addr {authority}: {error}");
-                Error::not_sent(&message, vec![denied])
+                Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
             Kind::Denied => {
                 let denied = denied();
                 let message = format!("{denied}: {error}");
-                Error::not_sent(&message, vec![denied, Error::message(error.to_string())])
+                Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
-            Kind::Protocol => Error::message(format!("iris: {error}")),
+            Kind::Protocol => Error::caused(format!("iris: {error}"), error),
             _ => transport_failure(error),
         }
     }
@@ -114,7 +119,7 @@ impl H3Transport {
             .client
             .send(&message, &request.body)
             .await
-            .map_err(|error| self.failure(&error))?;
+            .map_err(|error| self.failure(error))?;
         Ok(Incoming {
             status: response.head.status.as_u16(),
             headers: response.head.headers,
@@ -130,7 +135,7 @@ impl H3Transport {
 fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<()>, Error> {
     let uri: Uri = format!("{}{}", base.as_str(), request.target)
         .parse()
-        .map_err(|error| Error::message(format!("build iris request: {error}")))?;
+        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
     let mut message = http::Request::new(());
     *message.method_mut() = request.method.clone();
     *message.uri_mut() = uri;

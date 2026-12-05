@@ -166,7 +166,7 @@ async fn upload(client: &Client, call: Call) -> Result<(), Error> {
             .await
             .map(drop),
         Call::Images => client
-            .send_multiple_images("room-a", vec![first, second], &keyed("epoch-images-id"))
+            .send_multiple_images("room-a", &[first, second], &keyed("epoch-images-id"))
             .await
             .map(drop),
         _ => client
@@ -337,7 +337,7 @@ async fn refresh_budget_survives_outer_retry() {
 fn assert_unknown_outcome(error: &Error) {
     assert!(error.is_transport() && error.is_retryable(), "{error}");
     assert!(error.http_error().is_none(), "{error}");
-    assert_eq!(error.http_error_code(), "");
+    assert_eq!(error.http_error_code(), None);
     assert!(
         !error.is_not_sent() && !error.is_auth_failed() && !error.is_permanent(),
         "{error}"
@@ -574,5 +574,5 @@ async fn repeated_mismatch_keeps_retry_classification() {
         "{error}"
     );
     assert_eq!(error.http_error().map(|failure| failure.status), Some(401));
-    assert_eq!(error.http_error_code(), "AUTH_EPOCH_MISMATCH");
+    assert_eq!(error.http_error_code(), Some("AUTH_EPOCH_MISMATCH"));
 }

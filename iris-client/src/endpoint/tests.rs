@@ -23,7 +23,14 @@ fn parse_rejects_unsafe_or_ambiguous_shapes() {
         "https://iris.example?",
         "https://iris.example?mode=h3",
         "https://iris.example#fragment",
+        "https://iris.example/#fragment",
+        "https://iris.example/tenant#fragment",
         "https://a:b:c",
+        "https://iris.example:",
+        "https://iris.example:0",
+        "http://127.0.0.1:99999",
+        "https://[::1]:",
+        "https://[fe80::1%25eth0]:3000",
     ] {
         assert!(parse(raw).is_err(), "{raw:?}");
     }
@@ -45,4 +52,14 @@ fn parse_keeps_bracketed_ipv6_hosts() {
     assert_eq!(endpoint.hostname(), "::1");
     assert_eq!(endpoint.port(), Some("3000"));
     assert!(parse("https://[127.0.0.1]:3000").is_err());
+}
+
+#[test]
+fn parse_keeps_ports_in_range() {
+    let lowest = parse("http://127.0.0.1:1").expect("lowest port");
+    let highest = parse("https://iris.example:65535/iris").expect("highest port");
+    assert_eq!(
+        (lowest.port(), highest.port(), highest.as_str()),
+        (Some("1"), Some("65535"), "https://iris.example:65535/iris")
+    );
 }

@@ -2,6 +2,7 @@ use std::future::ready;
 use std::io::Write;
 
 use http::Method;
+use http::header::CONNECTION;
 
 use super::support::{Reply, TOKEN, serve, serve_protected, success_for};
 use crate::client::{Client, SendOptions, TransportKind};
@@ -28,11 +29,18 @@ async fn http1_transport_allows_only_loopback_probes() {
     );
     let rooms = client.get_rooms().await.expect_err("probe only");
     assert!(rooms.is_not_sent() && !rooms.is_transport(), "{rooms}");
+    let search = client
+        .search_nickname_history_exact(1, "secret-nickname", None)
+        .await
+        .expect_err("probe only");
+    assert!(search.is_not_sent(), "{search}");
+    assert!(!search.to_string().contains("secret-nickname"), "{search}");
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, Method::GET);
     assert_eq!(requests[0].target, "/ready");
     assert!(!requests[0].has_signing_headers());
+    assert_eq!(requests[0].header(&CONNECTION), Some("close"));
 }
 
 #[tokio::test]
@@ -87,6 +95,22 @@ async fn builder_rejects_missing_values_and_bad_configuration() {
         assert!(message.contains(expected), "{message}");
         assert!(!message.contains("secret"), "{message}");
     }
+}
+
+#[test]
+fn http1_builder_rejects_an_out_of_range_port_before_any_ping() {
+    let error = Client::builder()
+        .base_url("http://127.0.0.1:99999")
+        .bot_token("token")
+        .transport(TransportKind::Http1)
+        .build()
+        .expect_err("port");
+    assert!(
+        error
+            .to_string()
+            .contains("port must be between 1 and 65535"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

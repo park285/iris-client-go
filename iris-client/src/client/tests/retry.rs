@@ -60,7 +60,7 @@ fn assert_unknown_outcome(error: &Error) {
     assert!(error.is_transport() && error.is_retryable(), "{error}");
     assert!(error.transport_error().is_some(), "{error}");
     assert!(error.http_error().is_none(), "{error}");
-    assert_eq!(error.http_error_code(), "");
+    assert_eq!(error.http_error_code(), None);
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn error_responses_carry_operation_context() {
     let server = serve_protected(|_| async { Reply::text(500, "boom") }).await;
     let client = server.client();
     let options = SendOptions::default();
-    let images = vec![Bytes::from_static(PNG), Bytes::from_static(PNG)];
+    let images = [Bytes::from_static(PNG), Bytes::from_static(PNG)];
     let cases = [
         (
             client.send_message("room-a", "hello", &options).await.err(),
@@ -160,7 +160,7 @@ async fn error_responses_carry_operation_context() {
         ),
         (
             client
-                .send_multiple_images("room-a", images, &options)
+                .send_multiple_images("room-a", &images, &options)
                 .await
                 .err(),
             "send iris multiple images: post /reply: iris /reply returned 500: boom",
@@ -250,7 +250,7 @@ async fn admission_answer_replaces_unknown_outcome() {
     for (answer, code) in ADMISSION_ANSWERS {
         let server = first_attempt_aborts(answer).await;
         let error = send(&server, 2, &keyed()).await.expect_err("conflict");
-        assert_eq!(error.http_error_code(), code);
+        assert_eq!(error.http_error_code(), Some(code));
         assert!(!error.is_transport(), "{error}");
         assert_eq!(error.http_error().map(|failure| failure.status), Some(409));
     }

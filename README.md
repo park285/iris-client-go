@@ -121,9 +121,10 @@ iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "<iris-clien
 | `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `reply_retry`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard`, `transport_metrics` |
 | `iris.NewH3DialGuardForBaseURL` | `iris_client::BaseUrlDialGuard::new` |
 | `webhook.NewDurableHandler`, `webhook.DecodeMessage`, `webhook.MessageContext` | `iris_client::webhook::Handler::builder`, `decode_message`, `MessageContext` |
+| shared-go `kakaoformat.IsOpenChat` | `iris_client::webhook::is_open_chat(room_type, room_link_id)`. 방 링크 ID가 있거나 방 종류가 `O`·`o`로 시작하면 오픈채팅입니다. |
 | `webhooksign.SignRequest` | `iris_client::webhooksign::sign_request` |
 
-전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 ring 하나입니다. HTTP/1은 loopback `GET /health`·`/ready`
+전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 aws-lc-rs 하나이며 키 교환은 하이브리드 양자내성 `X25519MLKEM768`을 먼저 제안합니다. HTTP/1은 loopback `GET /health`·`/ready`
 probe 전용입니다. 인증 epoch 발견과 갱신, 429 재시도, client request ID 충돌과 재발급, 16 MiB 응답 한도,
 webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
 
@@ -138,14 +139,25 @@ Go SDK와 다른 점은 다음과 같습니다.
 
 - 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
 - `ReplyFile`은 메모리의 `Bytes`를 보냅니다.
-- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`와
-  `search_nickname_history_exact`의 `limit`이 그렇고, `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
-  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다.
+- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`,
+  `search_nickname_history_exact`의 `limit`, `QueryMemberStatsRequest`의 `limit`·`min_messages`, `QueryRecentMessagesRequest`의 `limit`(모두 `Option<NonZeroU32>`)이 그렇고,
+  `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
+  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다. `send_multiple_images`는 이미지를 `&[Bytes]`로 빌립니다.
 - 서명 시각을 구할 때 시스템 시계가 Unix epoch보다 앞서면 0으로 서명하지 않고 오류를 돌려줍니다.
 - webhook 수락기(admitter)가 오류를 내거나 시간을 넘기면 503과 함께 `tracing` 경고를 남깁니다.
 - 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
 - webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
 - `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
+- `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
+- `Error`·`HttpError`·`TransportError`는 `std::error::Error`이며, `source()`는 분류 표지를 건너뛰고 원인을 따라가 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와
+  JSON `serde_json::Error`까지 닿습니다. `HttpError`의 표시·`Debug`는 Go처럼 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).
+- webhook 서명 헤더(`X-Iris-Timestamp`·`X-Iris-Nonce`·`X-Iris-Signature`·`X-Iris-Body-Sha256`)나 `Host`가 두 번 이상 오면 첫 값을 쓰지 않고 거부합니다.
+  HTTP/2 이상 요청은 `:authority`와 `Host`가 같은 authority를 가리켜야 하고(빈 `Host`는 없는 것으로 봄), HTTP/1.1 절대 형식 요청은 요청 URI의 authority로 서명을 확인합니다.
+- `BaseUrlDialGuard`의 주소 갱신이 실패하면 TTL을 기다리지 않고 5초 뒤 다시 갱신합니다. 그동안은 이전 주소 집합을 그대로 씁니다.
+- 오류 로그의 헤더 값 가림은 값이 빈 헤더 뒤에서 다음 줄로 넘어가지 않습니다. 다음 줄이 공백·탭으로 시작하는 접힌 줄일 때만 값으로 봅니다.
+- HTTP/1 probe는 요청마다 새 연결을 열고 `Connection: close`를 보냅니다. Go는 keep-alive 연결을 다시 씁니다.
+- GET·`fetch_media_chunk` 응답 본문이 이미 JSON 문법에 어긋난 뒤에 끊겨도 값의 끝을 찾기 전에 끊기면 결과 불명 `TransportError`로 봅니다.
+  Go는 문법 오류에서 읽기를 멈추므로 같은 응답을 영구 오류로 돌려줍니다. 두 경우 모두 멱등 요청이라 재시도에 부수효과는 없습니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
@@ -254,7 +266,10 @@ KakaoTalk 계정이 그 방에 없어(참여한 적 없음, 나감, 내보내짐
 
 `clientRequestId` 없는 reply의 transport 오류는 결과 불명이지만 같은 요청을 다시 보내면 부수효과가
 중복될 수 있어 `ErrRetryable`이 아닙니다. 응답 상한 초과(`iris.ErrResponseTooLarge`)도 `ErrRetryable`이
-아닙니다.
+아닙니다. 2xx 헤더를 받은 뒤 본문 수신이 끊기거나 시간을 넘기면 GET과 `FetchMediaChunk`도
+`ErrTransport`(`Idempotent`)로 돌려주며, 받은 본문이 JSON 형식에 맞지 않는 응답은 재시도해도 같으므로 `ErrTransport`가 아닌 영구 오류입니다.
+조회 POST(`QueryMemberStats`·`QueryRecentMessages`)는 reply POST처럼 응답 해석 실패를 모두 결과 불명 `ErrTransport`(`Idempotent`)로 돌려줍니다.
+`HTTPError`, 요청 오류 메시지, 전송 실패의 `*url.Error`는 요청 대상의 쿼리를 지우고 경로만 남깁니다.
 
 `iris.ClassifyReplyStatus(state)`는 wire 상태만 분류하는 순수 함수입니다. 입력을 trim하거나
 대소문자·과거 별칭을 정규화하지 않습니다.
@@ -406,7 +421,7 @@ shared-go의 `github.com/park285/shared-go/transport/h3` 패키지와 같은 규
 헤더 없는 `CERTIFICATE` PEM 블록만 하나 이상 담아야 하며, 블록 사이와 앞뒤의 공백 외 데이터,
 다른 종류의 블록이나 헤더가 있는 블록, 해석할 수 없는 인증서가 하나라도 있으면 거절합니다.
 
-Base endpoint는 `iris.ParseBaseEndpoint`와 모든 client 생성 경로에서 같은 문법으로 검증합니다. 절대 `http`/`https` URL과 host가 필요하며 opaque URL, userinfo, query, fragment는 허용하지 않습니다. 끝의 `/`만 제거하고 `/tenant/iris` 같은 deployment prefix는 보존합니다. 실제 요청 URL에는 고정 API route를 prefix 뒤에 한 번 붙이지만 HMAC canonical target은 계속 `/reply` 같은 API route만 사용합니다.
+Base endpoint는 `iris.ParseBaseEndpoint`와 모든 client 생성 경로에서 같은 문법으로 검증합니다. 절대 `http`/`https` URL과 host가 필요하며 opaque URL, userinfo, query, fragment(경로 뒤 `#…` 포함)는 허용하지 않습니다. 포트를 쓰면 1~65535여야 하고 빈 포트(`host:`)는 거절합니다. Rust `iris-client`는 IPv6 zone(`[fe80::1%25eth0]`)도 거절합니다. 끝의 `/`만 제거하고 `/tenant/iris` 같은 deployment prefix는 보존합니다. 실제 요청 URL에는 고정 API route를 prefix 뒤에 한 번 붙이지만 HMAC canonical target은 계속 `/reply` 같은 API route만 사용합니다.
 
 ```go
 c, err := iris.NewClient(

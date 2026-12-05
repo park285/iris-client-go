@@ -1,5 +1,6 @@
 use std::future::ready;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,81 @@ impl DialGuard for Recording {
         };
         Box::pin(ready(outcome))
     }
+}
+
+struct Stalled;
+
+impl DialGuard for Stalled {
+    fn check(&self, _: IpAddr) -> GuardFuture<'_> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn a_guard_past_the_deadline_is_classified_like_go() {
+    let ca = authority();
+    let client = Client::builder()
+        .base_url("https://localhost:443")
+        .bot_token(TOKEN)
+        .h3_ca_cert_file(&ca.ca_file)
+        .timeout(Duration::from_millis(300))
+        .h3_dial_guard(Stalled)
+        .build()
+        .expect("client");
+    let ping = client.ping().await.expect_err("ping deadline");
+    assert!(ping.is_transport() && !ping.is_not_sent(), "{ping}");
+    let options = SendOptions {
+        client_request_id: Some("chatbotgo:log-43:reply-v1".to_owned()),
+        ..SendOptions::default()
+    };
+    let reply = client
+        .send_message("room-a", "hello", &options)
+        .await
+        .expect_err("reply deadline");
+    assert!(reply.is_not_sent() && !reply.is_transport(), "{reply}");
+}
+
+#[derive(Default)]
+struct FirstDialOnly(AtomicBool);
+
+impl DialGuard for FirstDialOnly {
+    fn check(&self, address: IpAddr) -> GuardFuture<'_> {
+        if self.0.swap(true, Ordering::SeqCst) {
+            return Box::pin(std::future::pending());
+        }
+        let outcome: Result<(), GuardError> = if address.is_loopback() {
+            Ok(())
+        } else {
+            Err("blocked".into())
+        };
+        Box::pin(ready(outcome))
+    }
+}
+
+#[tokio::test]
+async fn a_redial_past_a_stalled_guard_with_a_cached_epoch_is_an_unknown_outcome() {
+    let server = serve_h3(|turn| {
+        ready(if turn.request.is_discovery() {
+            Reply::epoch(EPOCH)
+        } else {
+            success_for(&turn.request)
+        })
+    });
+    let client = server
+        .builder()
+        .timeout(Duration::from_secs(2))
+        .h3_dial_guard(FirstDialOnly::default())
+        .build()
+        .expect("client");
+    client
+        .get_rooms()
+        .await
+        .expect("first call caches the epoch");
+    server.close_connections();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let error = client.get_rooms().await.expect_err("guard stalls");
+    assert!(error.is_transport() && !error.is_not_sent(), "{error}");
+    assert_eq!((server.discoveries(), server.connections()), (1, 1));
 }
 
 fn ready_server() -> Server {

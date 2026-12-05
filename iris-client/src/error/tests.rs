@@ -1,18 +1,16 @@
-use std::time::Duration;
-
 use super::{
     Error, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, HttpError, Sentinel, TransportError,
 };
 
-fn http(status: u16, code: &str) -> Error {
+fn http(status: u16, code: Option<&str>) -> Error {
     Error::http(HttpError {
         status,
         url: "/reply".to_owned(),
-        retry_after: Duration::ZERO,
+        retry_after: None,
         body: String::new(),
-        code: code.to_owned(),
+        code: code.map(str::to_owned),
     })
 }
 
@@ -27,20 +25,20 @@ fn transport(idempotent: bool, cause: Option<Error>) -> Error {
 
 #[test]
 fn http_status_classification_matches_go_sentinels() {
-    let retryable = http(503, "").context("send");
+    let retryable = http(503, None).context("send");
     assert!(retryable.is_retryable() && !retryable.is_permanent());
     assert_eq!(retryable.http_error().map(|error| error.status), Some(503));
-    let permanent = http(400, "");
+    let permanent = http(400, None);
     assert!(permanent.is_permanent() && !permanent.is_retryable());
-    assert!(http(401, "").is_auth_failed());
-    assert!(http(403, "").is_auth_failed());
-    let limited = http(429, "");
+    assert!(http(401, None).is_auth_failed());
+    assert!(http(403, None).is_auth_failed());
+    let limited = http(429, None);
     assert!(limited.is_rate_limited() && limited.is_retryable() && !limited.is_permanent());
 }
 
 #[test]
 fn epoch_mismatch_is_retryable_and_not_sent() {
-    let mismatch = http(401, "AUTH_EPOCH_MISMATCH");
+    let mismatch = http(401, Some("AUTH_EPOCH_MISMATCH"));
     assert!(mismatch.is_retryable() && mismatch.is_not_sent());
     assert!(!mismatch.is_auth_failed() && !mismatch.is_permanent());
 }
@@ -114,9 +112,9 @@ fn http_error_display_redacts_body_tokens() {
     let mut error = HttpError {
         status: 500,
         url: "/reply".to_owned(),
-        retry_after: Duration::ZERO,
+        retry_after: None,
         body: "error context Bearer abcdef1234567890 trailing".to_owned(),
-        code: String::new(),
+        code: None,
     };
     assert!(!error.to_string().contains("abcdef1234567890"));
     error.body = "X-Iris-Secret: abcdef1234567890".to_owned();
@@ -125,37 +123,60 @@ fn http_error_display_redacts_body_tokens() {
 }
 
 #[test]
+fn http_error_display_and_debug_omit_the_query() {
+    let error = HttpError {
+        status: 500,
+        url: "/rooms/1/nickname-history/search?match=exact&name=secret-nickname".to_owned(),
+        retry_after: None,
+        body: "boom".to_owned(),
+        code: None,
+    };
+    let wrapped = Error::http(error.clone()).context("get /rooms/1/nickname-history/search");
+    for text in [error.to_string(), format!("{error:?}"), wrapped.to_string()] {
+        assert!(!text.contains("secret-nickname"), "{text}");
+        assert!(text.contains("/rooms/1/nickname-history/search"), "{text}");
+    }
+    assert_eq!(
+        error.to_string(),
+        "iris /rooms/1/nickname-history/search returned 500: boom"
+    );
+}
+
+#[test]
 fn client_request_id_conflict_predicates() {
     let cases = [
         (
-            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED).context("publish reply"),
+            http(409, Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED)).context("publish reply"),
             true,
             true,
         ),
         (
-            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH),
+            http(
+                409,
+                Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH),
+            ),
             false,
             true,
         ),
         (
-            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN),
+            http(409, Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN)),
             false,
             true,
         ),
         (
-            http(409, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS),
+            http(409, Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS)),
             false,
             true,
         ),
-        (http(409, ""), false, false),
-        (http(409, "SOMETHING_ELSE"), false, false),
+        (http(409, None), false, false),
+        (http(409, Some("SOMETHING_ELSE")), false, false),
         (
-            http(400, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED),
+            http(400, Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED)),
             false,
             false,
         ),
         (
-            http(500, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED),
+            http(500, Some(HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED)),
             false,
             false,
         ),
@@ -177,7 +198,53 @@ fn client_request_id_conflict_predicates() {
 
 #[test]
 fn stop_marks_retry_boundary_without_changing_classification() {
-    let error = http(429, "").stop().context("post /reply");
+    let error = http(429, None).stop().context("post /reply");
     assert!(error.stops_retry() && error.is_rate_limited());
-    assert!(!http(429, "").stops_retry());
+    assert!(!http(429, None).stops_retry());
+}
+
+#[test]
+fn source_skips_classification_markers_to_reach_the_cause() {
+    let cause = http(503, None).context("fetch epoch");
+    let error = Error::not_sent("fetch epoch", vec![cause]).context("send reply");
+    let chain: Vec<String> =
+        std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
+            error.source()
+        })
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        chain,
+        [
+            "send reply: iris: request not sent: fetch epoch",
+            "iris: request not sent: fetch epoch",
+            "fetch epoch: iris /reply returned 503",
+            "iris /reply returned 503",
+        ]
+    );
+    let marked = Error::not_sent("denied", vec![Error::sentinel(Sentinel::H3EgressDenied)]);
+    assert_eq!(
+        std::error::Error::source(&marked).map(ToString::to_string),
+        Some(Sentinel::NotSent.text().to_owned())
+    );
+}
+
+#[test]
+fn foreign_causes_stay_reachable_through_transport_errors() {
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    let cause = Error::caused("dial tcp 127.0.0.1:1: connection refused", refused);
+    let error = transport(true, Some(cause)).context("get /rooms");
+    let found = std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
+        error.source()
+    })
+    .find_map(|error| error.downcast_ref::<std::io::Error>())
+    .map(std::io::Error::kind);
+    assert_eq!(found, Some(std::io::ErrorKind::ConnectionRefused));
+    let typed = error.transport_error().expect("transport error");
+    let through_struct = std::error::Error::source(typed).map(ToString::to_string);
+    assert_eq!(
+        through_struct.as_deref(),
+        Some("dial tcp 127.0.0.1:1: connection refused")
+    );
+    assert!(error.is_retryable() && error.is_transport());
 }
