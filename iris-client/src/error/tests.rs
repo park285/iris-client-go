@@ -197,32 +197,18 @@ fn client_request_id_conflict_predicates() {
 }
 
 #[test]
-fn stop_marks_retry_boundary_without_changing_classification() {
-    let error = http(429, None).stop().context("post /reply");
-    assert!(error.stops_retry() && error.is_rate_limited());
-    assert!(!http(429, None).stops_retry());
-}
-
-#[test]
-fn source_skips_the_retry_boundary_marker() {
-    let error = http(429, None)
-        .context("fetch")
-        .stop()
-        .context("post /reply");
-    let chain: Vec<String> =
-        std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
-            error.source()
-        })
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(
-        chain,
-        [
-            "post /reply: fetch: iris /reply returned 429",
-            "fetch: iris /reply returned 429",
-            "iris /reply returned 429",
-        ]
+fn closed_transport_is_never_retryable() {
+    let closed = Error::wrap(
+        Sentinel::Closed.text(),
+        vec![
+            Error::sentinel(Sentinel::Closed),
+            Error::message("connection closed"),
+        ],
     );
+    let error = transport(true, Some(closed)).context("post /reply");
+    assert!(error.is_closed() && error.is_transport(), "{error}");
+    assert!(!error.is_retryable(), "{error}");
+    assert!(transport(true, None).is_retryable());
 }
 
 #[test]

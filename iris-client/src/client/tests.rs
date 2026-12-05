@@ -7,6 +7,6 @@ mod limits;
 mod ping;
 mod probe;
 mod queries;
-mod retry;
+mod outcome;
 mod smoke;
 mod uploads;

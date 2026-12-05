@@ -23,10 +23,7 @@ async fn status_of(server: &Server) -> Result<(), Error> {
 
 async fn reply_of(server: &Server) -> Result<(), Error> {
     server
-        .builder()
-        .reply_retry(3)
-        .build()
-        .expect("client")
+        .client()
         .send_message("room-a", "hello", &keyed())
         .await
         .map(drop)

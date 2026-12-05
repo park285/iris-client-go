@@ -1,12 +1,12 @@
 use std::future::ready;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::peer::{authority, serve_h3};
 use super::support::{EPOCH, EPOCH_MISMATCH, NEXT_EPOCH, Reply, Server, TOKEN, Turn, success_for};
-use crate::client::{Client, SendOptions, TransportMetrics};
+use crate::client::{Client, SendOptions};
 use crate::error::Sentinel;
 use crate::transport::{DialGuard, GuardError, GuardFuture};
 
@@ -189,7 +189,6 @@ async fn guard_denial_is_not_sent_and_not_retried() {
         .base_url("https://localhost:443")
         .bot_token(TOKEN)
         .h3_ca_cert_file(&ca.ca_file)
-        .reply_retry(2)
         .h3_dial_guard(guard.clone())
         .build()
         .expect("client");
@@ -304,21 +303,8 @@ async fn connection_is_reused_until_close_and_refused_after() {
     assert_eq!(server.connections(), 1);
 }
 
-#[derive(Clone, Default)]
-struct Retries(Arc<AtomicUsize>);
-
-impl TransportMetrics for Retries {
-    fn observe_reply_retry(&self, _attempt: u32, _delay: Duration) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn observe_reply_retry_after(&self, _delay: Duration) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
 #[tokio::test]
-async fn a_reply_after_close_fails_without_retrying() {
+async fn a_reply_after_close_is_closed_and_not_retryable() {
     let server = serve_h3(|turn: Turn| {
         ready(if turn.request.is_discovery() {
             Reply::epoch(EPOCH)
@@ -326,13 +312,7 @@ async fn a_reply_after_close_fails_without_retrying() {
             success_for(&turn.request)
         })
     });
-    let retries = Retries::default();
-    let client = server
-        .builder()
-        .reply_retry(3)
-        .transport_metrics(retries.clone())
-        .build()
-        .expect("client");
+    let client = server.client();
     let options = SendOptions {
         client_request_id: Some("closed-client-reply".to_owned()),
         ..SendOptions::default()
@@ -347,7 +327,7 @@ async fn a_reply_after_close_fails_without_retrying() {
         .await
         .expect_err("reply after close");
     assert!(error.is_transport() && !error.is_not_sent(), "{error}");
-    assert_eq!(retries.0.load(Ordering::SeqCst), 0);
+    assert!(error.is_closed() && !error.is_retryable(), "{error}");
 }
 
 #[tokio::test]

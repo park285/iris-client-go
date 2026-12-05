@@ -22,6 +22,7 @@ pub enum Sentinel {
     DuplicateQueryKey,
     DeadlineExceeded,
     MissingH3CaCertFile,
+    Closed,
 }
 
 impl Sentinel {
@@ -46,6 +47,7 @@ impl Sentinel {
             Self::DuplicateQueryKey => "iris: request target repeats a decoded query key",
             Self::DeadlineExceeded => "context deadline exceeded",
             Self::MissingH3CaCertFile => "iris: H3 CA cert file is required",
+            Self::Closed => "iris: client is closed",
         }
     }
 }
@@ -193,7 +195,6 @@ enum Node {
     },
     Http(HttpError),
     Transport(TransportError),
-    Stop(Error),
 }
 
 #[derive(Clone)]
@@ -248,10 +249,6 @@ impl Error {
         Self::from_node(Node::Transport(error))
     }
 
-    pub(crate) fn stop(self) -> Self {
-        Self::from_node(Node::Stop(self))
-    }
-
     fn from_node(node: Node) -> Self {
         Self {
             node: Box::new(node),
@@ -266,8 +263,7 @@ impl Error {
             Node::Message(_)
             | Node::Caused { .. }
             | Node::Wrap { .. }
-            | Node::Context { .. }
-            | Node::Stop(_) => false,
+            | Node::Context { .. } => false,
         };
         matched || self.children().iter().any(|child| child.is(target))
     }
@@ -276,17 +272,17 @@ impl Error {
         match &*self.node {
             Node::Wrap { sources, .. } => sources,
             Node::Transport(error) => error.cause.as_slice(),
-            Node::Context { inner, .. } | Node::Stop(inner) => std::slice::from_ref(inner),
+            Node::Context { inner, .. } => std::slice::from_ref(inner),
             Node::Sentinel(_) | Node::Message(_) | Node::Caused { .. } | Node::Http(_) => &[],
         }
     }
 
-    pub(crate) fn stops_retry(&self) -> bool {
-        matches!(&*self.node, Node::Stop(_)) || self.children().iter().any(Self::stops_retry)
+    pub fn is_retryable(&self) -> bool {
+        self.is(Sentinel::Retryable) && !self.is_closed()
     }
 
-    pub fn is_retryable(&self) -> bool {
-        self.is(Sentinel::Retryable)
+    pub fn is_closed(&self) -> bool {
+        self.is(Sentinel::Closed)
     }
 
     pub fn is_permanent(&self) -> bool {
@@ -369,7 +365,6 @@ impl fmt::Display for Error {
             Node::Context { prefix, inner } => write!(f, "{prefix}: {inner}"),
             Node::Http(error) => error.fmt(f),
             Node::Transport(error) => error.fmt(f),
-            Node::Stop(inner) => inner.fmt(f),
         }
     }
 }
@@ -387,10 +382,8 @@ impl fmt::Debug for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match &*self.node {
-            Node::Caused { cause, .. } => return Some(&**cause),
-            Node::Stop(inner) => return inner.source(),
-            _ => {}
+        if let Node::Caused { cause, .. } = &*self.node {
+            return Some(&**cause);
         }
         let children = self.children();
         children

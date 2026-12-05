@@ -118,14 +118,14 @@ iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "<iris-clien
 
 | Go | Rust |
 |---|---|
-| `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `reply_retry`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard`, `transport_metrics` |
+| `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard` |
 | `iris.NewH3DialGuardForBaseURL` | `iris_client::BaseUrlDialGuard::new` |
 | `webhook.NewDurableHandler`, `webhook.DecodeMessage`, `webhook.MessageContext` | `iris_client::webhook::Handler::builder`, `decode_message`, `MessageContext` |
 | shared-go `kakaoformat.IsOpenChat` | `iris_client::webhook::is_open_chat(room_type, room_link_id)`. 방 링크 ID가 있거나 방 종류가 `O`·`o`로 시작하면 오픈채팅입니다. |
 | `webhooksign.SignRequest` | `iris_client::webhooksign::sign_request` |
 
 전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 aws-lc-rs 하나이며 키 교환은 하이브리드 양자내성 `X25519MLKEM768`을 먼저 제안합니다. HTTP/1은 loopback `GET /health`·`/ready`
-probe 전용입니다. 인증 epoch 발견과 갱신, 429 재시도, client request ID 충돌과 재발급, 16 MiB 응답 한도,
+probe 전용입니다. 인증 epoch 발견과 갱신, client request ID 충돌과 재발급, 16 MiB 응답 한도,
 webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
 
 답장 재발급은 `send_with_reissue(base, derive, is_pre_handoff_conflict, send)`가 맡습니다(shared-go `irisdurable.ReissueLadder.Run`).
@@ -147,7 +147,9 @@ Go SDK와 다른 점은 다음과 같습니다.
 - webhook 수락기(admitter)가 오류를 내거나 시간을 넘기면 503과 함께 `tracing` 경고를 남깁니다.
 - 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
 - webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
-- `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
+- `HttpError`에는 공개 생성자가 없습니다.
+- `/reply`는 한 번만 보냅니다. `WithReplyRetry`에 해당하는 재시도와 `TransportMetrics`는 없고, 429·전송 오류를 다시 보낼지는 `Error::is_retryable`과 `HttpError::retry_after`를 보는 호출부가 정합니다. 인증 epoch 불일치에 따른 재서명은 Go처럼 호출당 한 번 합니다.
+  `Client::close` 뒤의 오류는 `Error::is_closed()`가 참이고 `is_retryable()`은 거짓입니다.
 - `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
 - `Error`·`HttpError`·`TransportError`는 `std::error::Error`이며, `source()`는 분류 표지를 건너뛰고 원인을 따라가 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와
   JSON `serde_json::Error`까지 닿습니다. `HttpError`의 표시·`Debug`는 Go처럼 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).

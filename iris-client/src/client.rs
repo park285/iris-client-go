@@ -1,6 +1,6 @@
 mod epoch;
 mod exchange;
-mod retry;
+mod retry_after;
 mod send;
 #[cfg(test)]
 mod tests;
@@ -75,19 +75,6 @@ impl TransportKind {
     }
 }
 
-pub trait TransportMetrics: Send + Sync {
-    fn observe_reply_retry(&self, attempt: u32, delay: Duration);
-    fn observe_reply_retry_after(&self, delay: Duration);
-}
-
-struct NoopMetrics;
-
-impl TransportMetrics for NoopMetrics {
-    fn observe_reply_retry(&self, _attempt: u32, _delay: Duration) {}
-
-    fn observe_reply_retry_after(&self, _delay: Duration) {}
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SendOptions {
     pub client_request_id: Option<String>,
@@ -155,11 +142,9 @@ pub struct ClientBuilder {
     bot_token: String,
     transport: TransportKind,
     timeout: Duration,
-    reply_retry_max: u32,
     h3_server_name: Option<String>,
     h3_ca_cert_file: Option<PathBuf>,
     h3_dial_guard: Option<Arc<dyn DialGuard>>,
-    metrics: Box<dyn TransportMetrics>,
     unrestricted_http1: bool,
 }
 
@@ -169,7 +154,6 @@ impl fmt::Debug for ClientBuilder {
             .field("base_url", &crate::error::redacted_url(&self.base_url))
             .field("transport", &self.transport)
             .field("timeout", &self.timeout)
-            .field("reply_retry_max", &self.reply_retry_max)
             .finish_non_exhaustive()
     }
 }
@@ -181,11 +165,9 @@ impl Default for ClientBuilder {
             bot_token: String::new(),
             transport: TransportKind::H3,
             timeout: DEFAULT_TIMEOUT,
-            reply_retry_max: 0,
             h3_server_name: None,
             h3_ca_cert_file: None,
             h3_dial_guard: None,
-            metrics: Box::new(NoopMetrics),
             unrestricted_http1: false,
         }
     }
@@ -223,12 +205,6 @@ impl ClientBuilder {
     }
 
     #[must_use]
-    pub const fn reply_retry(mut self, max_attempts: u32) -> Self {
-        self.reply_retry_max = max_attempts;
-        self
-    }
-
-    #[must_use]
     pub fn h3_server_name(mut self, server_name: &str) -> Self {
         let server_name = server_name.trim();
         self.h3_server_name = (!server_name.is_empty()).then(|| server_name.to_owned());
@@ -244,12 +220,6 @@ impl ClientBuilder {
     #[must_use]
     pub fn h3_dial_guard(mut self, guard: impl DialGuard + 'static) -> Self {
         self.h3_dial_guard = Some(Arc::new(guard));
-        self
-    }
-
-    #[must_use]
-    pub fn transport_metrics(mut self, metrics: impl TransportMetrics + 'static) -> Self {
-        self.metrics = Box::new(metrics);
         self
     }
 
@@ -283,8 +253,6 @@ impl ClientBuilder {
                 base,
                 transport,
                 timeout: self.timeout,
-                reply_retry_max: self.reply_retry_max,
-                metrics: self.metrics,
                 epoch: Epoch::default(),
             }),
         })
@@ -328,8 +296,6 @@ pub struct Inner {
     signer: Signer,
     transport: Transport,
     timeout: Duration,
-    reply_retry_max: u32,
-    metrics: Box<dyn TransportMetrics>,
     http1_probe_only: bool,
     epoch: Epoch,
 }

@@ -263,12 +263,9 @@ async fn answering(answer: TurnAnswer) -> Server {
     .await
 }
 
-async fn keyed_send(server: &Server, retries: u32) -> Result<(), Error> {
+async fn keyed_send(server: &Server) -> Result<(), Error> {
     server
-        .builder()
-        .reply_retry(retries)
-        .build()
-        .expect("client")
+        .client()
         .send_message("room-a", "hello", &keyed("epoch-id"))
         .await
         .map(drop)
@@ -293,7 +290,7 @@ static NOT_A_MISMATCH: [TurnAnswer; 7] = [
 async fn refresh_requires_an_exact_mismatch_answer() {
     for (index, answer) in NOT_A_MISMATCH.into_iter().enumerate() {
         let server = answering(answer).await;
-        assert!(keyed_send(&server, 5).await.is_err(), "case {index}");
+        assert!(keyed_send(&server).await.is_err(), "case {index}");
         assert_eq!(
             (server.attempts(), server.discoveries()),
             (1, 1),
@@ -305,78 +302,11 @@ async fn refresh_requires_an_exact_mismatch_answer() {
 #[tokio::test]
 async fn repeated_restart_refreshes_once_and_forgets_the_epoch() {
     let server = answering(|_| Reply::json(401, EPOCH_MISMATCH)).await;
-    assert!(keyed_send(&server, 5).await.is_err());
+    assert!(keyed_send(&server).await.is_err());
     assert_eq!((server.attempts(), server.discoveries()), (2, 2));
     assert!(server.client().get_rooms().await.is_err());
     assert!(server.requests()[4].is_discovery());
     assert_eq!(server.discoveries(), 4);
-}
-
-#[tokio::test]
-async fn refresh_budget_survives_outer_retry() {
-    let server = answering(|turn| {
-        if turn.attempt == 2 {
-            Reply::json(429, "{}")
-        } else {
-            Reply::json(401, EPOCH_MISMATCH)
-        }
-    })
-    .await;
-    let client = server.builder().reply_retry(3).build().expect("client");
-    let error = client
-        .send_message("room-a", "hello", &SendOptions::default())
-        .await
-        .expect_err("mismatch");
-    assert!(
-        error.is_not_sent() && error.is_retryable() && !error.is_auth_failed(),
-        "{error}"
-    );
-    assert_eq!((server.attempts(), server.discoveries()), (3, 2));
-}
-
-fn assert_unknown_outcome(error: &Error) {
-    assert!(error.is_transport() && error.is_retryable(), "{error}");
-    assert!(error.http_error().is_none(), "{error}");
-    assert_eq!(error.http_error_code(), None);
-    assert!(
-        !error.is_not_sent() && !error.is_auth_failed() && !error.is_permanent(),
-        "{error}"
-    );
-}
-
-static SECOND_DISCOVERIES: [Answer; 2] = [|| Reply::epoch(EPOCH), || Reply::json(200, "{}")];
-
-#[tokio::test]
-async fn refresh_preserves_an_unknown_reply_outcome() {
-    for second in SECOND_DISCOVERIES {
-        let server = serve(move |turn: Turn| async move {
-            match (turn.request.is_discovery(), turn.discovery, turn.attempt) {
-                (true, 1, _) => Reply::epoch(EPOCH),
-                (true, _, _) => second(),
-                (false, _, 1) => Reply::Abort,
-                (false, _, _) => Reply::json(401, EPOCH_MISMATCH),
-            }
-        })
-        .await;
-        let error = keyed_send(&server, 2).await.expect_err("unknown");
-        assert_unknown_outcome(&error);
-    }
-}
-
-#[tokio::test]
-async fn discovery_cannot_resolve_a_prior_reply_outcome() {
-    let server = serve(|turn: Turn| async move {
-        match (turn.request.is_discovery(), turn.discovery, turn.attempt) {
-            (true, 1, _) => Reply::epoch(EPOCH),
-            (true, _, _) => Reply::json(409, r#"{"code":"CLIENT_REQUEST_ID_FAILED"}"#),
-            (false, _, 1) => Reply::Abort,
-            (false, _, _) => Reply::json(401, EPOCH_MISMATCH),
-        }
-    })
-    .await;
-    let error = keyed_send(&server, 3).await.expect_err("unknown");
-    assert_unknown_outcome(&error);
-    assert_eq!((server.discoveries(), server.attempts()), (2, 2));
 }
 
 async fn stale_after_rotation(turn: Turn, barrier: Arc<Barrier>, rotated: bool) -> Reply {
@@ -509,7 +439,7 @@ static BOOTSTRAP_FAILURES: [(Answer, bool); 7] = [
 async fn bootstrap_failure_keeps_caller_retry_classification() {
     for (index, (answer, retryable)) in BOOTSTRAP_FAILURES.into_iter().enumerate() {
         let server = discovering(answer).await;
-        let error = keyed_send(&server, 3).await.expect_err("bootstrap fails");
+        let error = keyed_send(&server).await.expect_err("bootstrap fails");
         assert!(
             error.is_not_sent() && !error.is_transport(),
             "case {index}: {error}"
@@ -547,10 +477,10 @@ static REFRESH_FAILURES: [Answer; 4] = [
 ];
 
 #[tokio::test]
-async fn refresh_failure_stops_outer_reply_retry() {
+async fn refresh_failure_is_not_sent() {
     for (index, failure) in REFRESH_FAILURES.into_iter().enumerate() {
         let server = rotating(failure).await;
-        let error = keyed_send(&server, 3).await.expect_err("refresh fails");
+        let error = keyed_send(&server).await.expect_err("refresh fails");
         assert!(
             error.is_not_sent() && !error.is_transport(),
             "case {index}: {error}"
@@ -573,7 +503,7 @@ async fn repeated_mismatch_keeps_retry_classification() {
         }
     })
     .await;
-    let client = server.builder().reply_retry(3).build().expect("client");
+    let client = server.client();
     let error = client
         .send_message("room-a", "hello", &SendOptions::default())
         .await
