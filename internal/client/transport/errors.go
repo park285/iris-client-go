@@ -45,7 +45,7 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
-	target := strings.TrimSpace(e.URL)
+	target := redactedURLForError(e.URL)
 	if target == "" {
 		target = "request"
 	}

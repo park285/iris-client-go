@@ -34,6 +34,20 @@ func drainBounded(body io.Reader, limit int64) {
 	io.Copy(io.Discard, io.LimitReader(body, limit))
 }
 
+type bodyReadFailure struct {
+	io.Reader
+	err error
+}
+
+func (b *bodyReadFailure) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.err = err
+	}
+
+	return n, err
+}
+
 func (c *APIClient) do(req *http.Request, op, path, errURL string, idempotent bool, epochRefreshed *bool) (*http.Response, error) {
 	for {
 		resp, err := c.client.Do(req)
@@ -46,16 +60,17 @@ func (c *APIClient) do(req *http.Request, op, path, errURL string, idempotent bo
 		}
 
 		responseErr := readErrorResponse(path, resp)
+		route := redactedURLForError(path)
 		if closeErr := resp.Body.Close(); closeErr != nil {
-			return nil, &stopReplyRetryError{cause: fmt.Errorf("%s %s: %w; close response body: %w", op, path, responseErr, closeErr)}
+			return nil, &stopReplyRetryError{cause: fmt.Errorf("%s %s: %w; close response body: %w", op, route, responseErr, closeErr)}
 		}
 
 		if !c.refreshAuthEpoch(req, responseErr, epochRefreshed) {
 			if errors.Is(responseErr, ErrNotSent) {
-				return nil, &stopReplyRetryError{cause: fmt.Errorf("%s %s: %w", op, path, responseErr)}
+				return nil, &stopReplyRetryError{cause: fmt.Errorf("%s %s: %w", op, route, responseErr)}
 			}
 
-			return nil, fmt.Errorf("%s %s: %w", op, path, responseErr)
+			return nil, fmt.Errorf("%s %s: %w", op, route, responseErr)
 		}
 
 		replay := req.Clone(req.Context())
@@ -83,7 +98,7 @@ func (c *APIClient) doSigned(ctx context.Context, method, path string) (*http.Re
 
 	req, err := c.newSignedRequest(ctx, method, path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", op, path, err)
+		return nil, fmt.Errorf("%s %s: %w", op, redactedURLForError(path), err)
 	}
 
 	var epochRefreshed bool
@@ -143,7 +158,8 @@ func (c *APIClient) decodeJSONBody[T any](
 
 	var result T
 
-	limited := &io.LimitedReader{R: body, N: typedJSONResponseMaxBytes + 1}
+	source := &bodyReadFailure{Reader: body}
+	limited := &io.LimitedReader{R: source, N: typedJSONResponseMaxBytes + 1}
 	decoder := jsontext.NewDecoder(limited)
 	decodeErr := jsonv2.UnmarshalDecode(decoder, &result)
 
@@ -152,9 +168,9 @@ func (c *APIClient) decodeJSONBody[T any](
 	}
 
 	if decodeErr != nil {
-		decodeErr = fmt.Errorf("decode %s response: %w", path, decodeErr)
+		decodeErr = fmt.Errorf("decode %s response: %w", redactedURLForError(path), decodeErr)
 
-		if method == http.MethodPost {
+		if method == http.MethodPost || source.err != nil {
 			return nil, &TransportError{
 				Op:         strings.ToLower(method),
 				URL:        path,
