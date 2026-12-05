@@ -197,6 +197,15 @@ impl fmt::Display for ParseFailure {
     }
 }
 
+impl std::error::Error for ParseFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Decode(error) => Some(error),
+            Self::Invalid | Self::InvalidMessageId => None,
+        }
+    }
+}
+
 fn within(value: &str, limit: usize) -> bool {
     value.chars().count() <= limit
 }
@@ -261,7 +270,7 @@ pub(super) fn parse_request(body: &[u8]) -> Result<WebhookRequest, ParseFailure>
 pub fn decode_message(body: &[u8]) -> Result<Message, Error> {
     parse_request(body)
         .map(build_message)
-        .map_err(|failure| Error::message(failure.to_string()))
+        .map_err(|failure| Error::caused(failure.to_string(), failure))
 }
 
 fn trimmed(mut value: String) -> String {

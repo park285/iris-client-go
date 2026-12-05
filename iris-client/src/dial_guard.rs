@@ -172,7 +172,7 @@ impl State {
             tokio::time::timeout(self.resolve_timeout, self.resolver.lookup(&self.host))
                 .await
                 .map_err(|_| Error::sentinel(crate::error::Sentinel::DeadlineExceeded))
-                .and_then(|lookup| lookup.map_err(|error| Error::message(error.to_string())))
+                .and_then(|lookup| lookup.map_err(|error| Error::caused(error.to_string(), error)))
                 .map_err(|error| error.context("resolve host"))?;
         let allowed = allowset(&addresses);
         if allowed.is_empty() {

@@ -91,18 +91,28 @@ fn check_auth_vector(vector: &AuthVector) {
     }
     assert_eq!(vector.expected_status, 0, "{}", vector.name);
     let target = canonical_request_target(&vector.target).expect("canonical target");
-    let canonical = Transcript {
+    let transcript = Transcript {
         method: &vector.method,
         target: &target,
         timestamp: &vector.timestamp_ms,
         nonce: &vector.nonce,
         body_sha256: &vector.body_sha256_hex,
-    }
-    .canonical();
-    assert_eq!(canonical, vector.canonical_request, "{}", vector.name);
+    };
+    let signer = Signer::new(&vector.secret);
+    let lowered = vector.method.to_ascii_lowercase();
+    let lowered = Transcript {
+        method: &lowered,
+        ..transcript
+    };
     assert_eq!(
-        Signer::new(&vector.secret).sign(&canonical),
-        vector.signature,
+        transcript.canonical(),
+        vector.canonical_request,
+        "{}",
+        vector.name
+    );
+    assert_eq!(
+        [transcript.sign(&signer), lowered.sign(&signer)],
+        [vector.signature.as_str(); 2],
         "{}",
         vector.name
     );

@@ -36,13 +36,17 @@ fn ready_peer(body_delay: Duration) -> ReadyPeer {
     let directory = tempfile::tempdir().expect("tempdir");
     let ca_file = directory.path().join("ca.pem");
     std::fs::write(&ca_file, ca.pem()).expect("write CA");
-    let mut tls = rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![certificate.der().clone()],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der())),
-        )
-        .expect("server certificate");
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .expect("TLS 1.3")
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![certificate.der().clone()],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf_key.serialize_der())),
+    )
+    .expect("server certificate");
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let config = quinn::ServerConfig::with_crypto(Arc::new(
         QuicServerConfig::try_from(tls).expect("QUIC server config"),

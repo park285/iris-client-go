@@ -158,7 +158,7 @@ pub struct ClientBuilder {
     h3_server_name: Option<String>,
     h3_ca_cert_file: Option<PathBuf>,
     h3_dial_guard: Option<Arc<dyn DialGuard>>,
-    metrics: Arc<dyn TransportMetrics>,
+    metrics: Box<dyn TransportMetrics>,
     unrestricted_http1: bool,
 }
 
@@ -184,7 +184,7 @@ impl Default for ClientBuilder {
             h3_server_name: None,
             h3_ca_cert_file: None,
             h3_dial_guard: None,
-            metrics: Arc::new(NoopMetrics),
+            metrics: Box::new(NoopMetrics),
             unrestricted_http1: false,
         }
     }
@@ -246,7 +246,7 @@ impl ClientBuilder {
 
     #[must_use]
     pub fn transport_metrics(mut self, metrics: impl TransportMetrics + 'static) -> Self {
-        self.metrics = Arc::new(metrics);
+        self.metrics = Box::new(metrics);
         self
     }
 
@@ -326,7 +326,7 @@ pub struct Inner {
     transport: Transport,
     timeout: Duration,
     reply_retry_max: u32,
-    metrics: Arc<dyn TransportMetrics>,
+    metrics: Box<dyn TransportMetrics>,
     http1_probe_only: bool,
     epoch: Epoch,
 }
@@ -405,8 +405,9 @@ pub fn canonical_query(path: &str, params: &[(&str, String)]) -> String {
 }
 
 fn json_prepared(path: &str, body: &impl Serialize) -> Result<Prepared, Error> {
-    let payload = serde_json::to_vec(body)
-        .map_err(|error| Error::message(format!("post {path}: encode request body: {error}")))?;
+    let payload = serde_json::to_vec(body).map_err(|error| {
+        Error::caused(format!("post {path}: encode request body: {error}"), error)
+    })?;
     Ok(Prepared {
         method: Method::POST,
         path: path.to_owned(),

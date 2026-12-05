@@ -402,7 +402,7 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         if !constant_time_eq(&signed.body_sha256, &body_sha256) {
             return Outcome::Reject;
         }
-        let Some(authority) = request_authority(&parts.uri, &parts.headers) else {
+        let Some(authority) = request_authority(&parts.uri, parts.version, &parts.headers) else {
             return Outcome::Reject;
         };
         let transcript = WebhookTranscript {

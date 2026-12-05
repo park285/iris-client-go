@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use http::header::{LOCATION, RETRY_AFTER};
 
+use super::queries::media_request;
 use super::support::{ACCEPTED, Reply, Server, Turn, constant, serve, serve_protected};
 use crate::client::SendOptions;
 use crate::error::{Error, Sentinel};
@@ -158,6 +159,34 @@ async fn reply_decode_failures_are_transport_errors() {
             ("post", "/reply")
         );
     }
+}
+
+#[tokio::test]
+async fn interrupted_query_and_media_bodies_are_retryable_transport_errors() {
+    let status =
+        serve_protected(|_| async { Reply::json(200, r#"{"requestId":"#).failing() }).await;
+    let media =
+        serve_protected(|_| async { Reply::json(200, r#"{"totalLength":"#).failing() }).await;
+    let fetched = media
+        .client()
+        .fetch_media_chunk(&media_request("message-1"))
+        .await
+        .map(drop);
+    let errors =
+        [status_of(&status).await, fetched].map(|outcome| outcome.expect_err("interrupted"));
+    for error in errors {
+        let idempotent = error
+            .transport_error()
+            .map(|transport| transport.idempotent);
+        assert!(idempotent == Some(true) && error.is_retryable(), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_query_bodies_stay_permanent() {
+    let server = serve_protected(|_| async { Reply::json(200, r#"{"requestId":1}"#) }).await;
+    let error = status_of(&server).await.expect_err("malformed");
+    assert!(!error.is_transport() && !error.is_retryable(), "{error}");
 }
 
 #[tokio::test]

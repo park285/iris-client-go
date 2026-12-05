@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::fmt::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -47,6 +48,8 @@ impl fmt::Display for TargetError {
     }
 }
 
+impl std::error::Error for TargetError {}
+
 pub struct Transcript<'a> {
     pub method: &'a str,
     pub target: &'a str,
@@ -56,6 +59,18 @@ pub struct Transcript<'a> {
 }
 
 impl Transcript<'_> {
+    pub(crate) fn sign(&self, signer: &Signer) -> String {
+        let method = uppercase(self.method);
+        signer.sign_lines(&[
+            &method,
+            self.target,
+            self.timestamp,
+            self.nonce,
+            self.body_sha256,
+        ])
+    }
+
+    #[cfg(test)]
     pub(crate) fn canonical(&self) -> String {
         [
             self.method.to_ascii_uppercase().as_str(),
@@ -65,6 +80,14 @@ impl Transcript<'_> {
             self.body_sha256,
         ]
         .join("\n")
+    }
+}
+
+fn uppercase(method: &str) -> Cow<'_, str> {
+    if method.bytes().any(|byte| byte.is_ascii_lowercase()) {
+        Cow::Owned(method.to_ascii_uppercase())
+    } else {
+        Cow::Borrowed(method)
     }
 }
 
@@ -143,20 +166,27 @@ impl Signer {
     pub(crate) fn sign(&self, canonical: &str) -> String {
         hex(hmac::sign(&self.key, canonical.as_bytes()).as_ref())
     }
+
+    fn sign_lines(&self, lines: &[&str]) -> String {
+        let mut context = hmac::Context::with_key(&self.key);
+        for (index, line) in lines.iter().enumerate() {
+            if index > 0 {
+                context.update(b"\n");
+            }
+            context.update(line.as_bytes());
+        }
+        hex(context.sign().as_ref())
+    }
 }
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    bytes
-        .iter()
-        .flat_map(|byte| {
-            [
-                DIGITS[usize::from(byte >> 4)],
-                DIGITS[usize::from(byte & 0x0f)],
-            ]
-        })
-        .map(char::from)
-        .collect()
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    text
 }
 
 pub fn sha256_hex(body: &[u8]) -> String {
@@ -195,7 +225,11 @@ fn canonicalize(target: &str, reject_duplicates: bool) -> Result<String, TargetE
             .cmp(&right.key)
             .then_with(|| left.value.cmp(&right.value))
     });
-    if reject_duplicates && pairs.windows(2).any(|pair| pair[0].key == pair[1].key) {
+    if reject_duplicates
+        && pairs
+            .array_windows()
+            .any(|[left, right]| left.key == right.key)
+    {
         return Err(TargetError::DuplicateQueryKey);
     }
     let mut output = String::with_capacity(path.len() + raw_query.len() + 1);
@@ -297,6 +331,13 @@ fn canonical_authority(authority: &str) -> Result<String, AuthorityError> {
     }
     let number: u16 = port.parse().map_err(|_| AuthorityError::InvalidPort)?;
     Ok(format!("{host}:{number}"))
+}
+
+pub fn same_authority(left: &str, right: &str) -> bool {
+    matches!(
+        (canonical_authority(left), canonical_authority(right)),
+        (Ok(left), Ok(right)) if left == right
+    )
 }
 
 struct AuthorityParts<'a> {

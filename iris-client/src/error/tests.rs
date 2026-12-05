@@ -123,6 +123,26 @@ fn http_error_display_redacts_body_tokens() {
 }
 
 #[test]
+fn http_error_display_and_debug_omit_the_query() {
+    let error = HttpError {
+        status: 500,
+        url: "/rooms/1/nickname-history/search?match=exact&name=secret-nickname".to_owned(),
+        retry_after: None,
+        body: "boom".to_owned(),
+        code: None,
+    };
+    let wrapped = Error::http(error.clone()).context("get /rooms/1/nickname-history/search");
+    for text in [error.to_string(), format!("{error:?}"), wrapped.to_string()] {
+        assert!(!text.contains("secret-nickname"), "{text}");
+        assert!(text.contains("/rooms/1/nickname-history/search"), "{text}");
+    }
+    assert_eq!(
+        error.to_string(),
+        "iris /rooms/1/nickname-history/search returned 500: boom"
+    );
+}
+
+#[test]
 fn client_request_id_conflict_predicates() {
     let cases = [
         (
@@ -207,4 +227,24 @@ fn source_skips_classification_markers_to_reach_the_cause() {
         std::error::Error::source(&marked).map(ToString::to_string),
         Some(Sentinel::NotSent.text().to_owned())
     );
+}
+
+#[test]
+fn foreign_causes_stay_reachable_through_transport_errors() {
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    let cause = Error::caused("dial tcp 127.0.0.1:1: connection refused", refused);
+    let error = transport(true, Some(cause)).context("get /rooms");
+    let found = std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
+        error.source()
+    })
+    .find_map(|error| error.downcast_ref::<std::io::Error>())
+    .map(std::io::Error::kind);
+    assert_eq!(found, Some(std::io::ErrorKind::ConnectionRefused));
+    let typed = error.transport_error().expect("transport error");
+    let through_struct = std::error::Error::source(typed).map(ToString::to_string);
+    assert_eq!(
+        through_struct.as_deref(),
+        Some("dial tcp 127.0.0.1:1: connection refused")
+    );
+    assert!(error.is_retryable() && error.is_transport());
 }

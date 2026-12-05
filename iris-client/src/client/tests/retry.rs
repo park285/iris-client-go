@@ -145,7 +145,7 @@ async fn error_responses_carry_operation_context() {
     let server = serve_protected(|_| async { Reply::text(500, "boom") }).await;
     let client = server.client();
     let options = SendOptions::default();
-    let images = vec![Bytes::from_static(PNG), Bytes::from_static(PNG)];
+    let images = [Bytes::from_static(PNG), Bytes::from_static(PNG)];
     let cases = [
         (
             client.send_message("room-a", "hello", &options).await.err(),
@@ -160,7 +160,7 @@ async fn error_responses_carry_operation_context() {
         ),
         (
             client
-                .send_multiple_images("room-a", images, &options)
+                .send_multiple_images("room-a", &images, &options)
                 .await
                 .err(),
             "send iris multiple images: post /reply: iris /reply returned 500: boom",

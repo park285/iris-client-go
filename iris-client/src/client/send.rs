@@ -316,24 +316,24 @@ impl Client {
     pub async fn send_multiple_images(
         &self,
         room: &str,
-        images: Vec<Bytes>,
+        images: &[Bytes],
         options: &SendOptions,
     ) -> Result<ReplyAcceptedResponse, Error> {
         let checked =
             check_send_options(options).map_err(|error| error.context("validate send options"))?;
         validate_image_options(options).map_err(|error| error.context("validate send options"))?;
-        multipart::validate_images(&images)
+        multipart::validate_images(images)
             .map_err(|error| error.context("validate image payloads"))?;
         if options.image_content_type.is_some() {
             let error = Error::message("iris: imageContentType is supported only for SendImage");
             return Err(error.context("validate image content type"));
         }
-        let content_types = image_content_types(&images, None)
+        let content_types = image_content_types(images, None)
             .map_err(|error| error.context("validate image content type"))?;
         let reply = ImageReply {
             kind: MSG_TYPE_IMAGE_MULTIPLE,
             room,
-            images: &images,
+            images,
             content_types: &content_types,
         };
         self.send_images(&reply, &checked)
@@ -355,7 +355,10 @@ impl Client {
             files: None,
         };
         let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::message(format!("post {PATH_REPLY}: encode metadata: {error}"))
+            Error::caused(
+                format!("post {PATH_REPLY}: encode metadata: {error}"),
+                error,
+            )
         })?;
         let envelope = multipart::image_envelope(
             &boundary()?,
@@ -398,7 +401,10 @@ impl Client {
             }]),
         };
         let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::message(format!("post {PATH_REPLY}: encode metadata: {error}"))
+            Error::caused(
+                format!("post {PATH_REPLY}: encode metadata: {error}"),
+                error,
+            )
         })?;
         let envelope = multipart::file_envelope(&boundary()?, &metadata, file, &content_type)
             .map_err(|error| {

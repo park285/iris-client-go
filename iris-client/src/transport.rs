@@ -114,6 +114,6 @@ pub fn spawn_driver(task: impl Future<Output = ()> + Send + 'static) -> Driver {
     DropGuard::new(tokio::spawn(task), |handle| handle.abort())
 }
 
-pub fn transport_failure(error: &impl fmt::Display) -> Error {
-    Error::message(error.to_string())
+pub fn transport_failure(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::caused(error.to_string(), error)
 }

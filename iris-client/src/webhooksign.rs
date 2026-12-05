@@ -82,7 +82,13 @@ fn canonical_request<B>(request: &Request<B>, signing: &Signing<'_>) -> Result<S
             "canonical request: webhooksign: canonicalize URL authority: {error}"
         ))
     })?;
-    let host = match request.headers().get(header::HOST) {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let (host, None) = (hosts.next(), hosts.next()) else {
+        return Err(Error::message(
+            "canonical request: webhooksign: request carries more than one Host header",
+        ));
+    };
+    let host = match host {
         None => return Ok(url_canonical),
         Some(value) => header_text(value).ok_or_else(|| {
             Error::message("canonical request: webhooksign: request Host is not valid text")
@@ -109,6 +115,15 @@ fn header_value(value: &str) -> Result<HeaderValue, Error> {
         .map_err(|_| Error::message("webhooksign: signed header value is not a valid HTTP header"))
 }
 
+fn signing_target(uri: &http::Uri) -> Result<String, Error> {
+    canonical_target(uri.path_and_query().map_or("/", |target| target.as_str())).map_err(|error| {
+        Error::caused(
+            format!("webhooksign: canonicalize request target: {error}"),
+            error,
+        )
+    })
+}
+
 pub(crate) fn sign_with<B: AsRef<[u8]>>(
     request: &mut Request<B>,
     secret: &str,
@@ -132,15 +147,7 @@ pub(crate) fn sign_with<B: AsRef<[u8]>>(
             "webhooksign: timestamp and nonce are required",
         ));
     }
-    let target = canonical_target(
-        request
-            .uri()
-            .path_and_query()
-            .map_or("/", |target| target.as_str()),
-    )
-    .map_err(|error| {
-        Error::message(format!("webhooksign: canonicalize request target: {error}"))
-    })?;
+    let target = signing_target(request.uri())?;
     let body_sha256 = sha256_hex(request.body().as_ref());
     let signing = Signing {
         method: request.method().as_str(),

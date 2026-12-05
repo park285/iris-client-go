@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use http::{HeaderMap, HeaderValue};
+use http::{HeaderMap, HeaderValue, Version};
 
 use super::{
     SignatureVersion, has_signature_headers, message_id_header, request_authority,
@@ -106,11 +106,37 @@ fn signed_headers_and_host_must_not_repeat() {
     let two_hosts = headers(&http::header::HOST, &[b"bot.test", b"evil.test"]);
     assert_eq!(
         [
-            request_authority(&origin_form, &one_host),
-            request_authority(&origin_form, &two_hosts),
-            request_authority(&absolute, &two_hosts),
+            request_authority(&origin_form, Version::HTTP_11, &one_host),
+            request_authority(&origin_form, Version::HTTP_11, &two_hosts),
+            request_authority(&absolute, Version::HTTP_11, &two_hosts),
+            request_authority(&absolute, Version::HTTP_3, &two_hosts),
         ],
-        [Some("bot.test"), None, Some("iris.test")]
+        [Some("bot.test"), None, None, None]
+    );
+}
+
+#[test]
+fn authority_and_host_must_agree_above_http_1() {
+    let authority: http::Uri = "https://iris.test/webhook".parse().expect("uri");
+    let host = |value: &'static [u8]| headers(&http::header::HOST, &[value]);
+    let (other, same, cased) = (host(b"evil.test"), host(b"iris.test"), host(b"IRIS.test"));
+    assert_eq!(
+        [
+            request_authority(&authority, Version::HTTP_3, &other),
+            request_authority(&authority, Version::HTTP_2, &other),
+            request_authority(&authority, Version::HTTP_3, &same),
+            request_authority(&authority, Version::HTTP_3, &cased),
+            request_authority(&authority, Version::HTTP_3, &HeaderMap::new()),
+            request_authority(&authority, Version::HTTP_11, &other),
+        ],
+        [
+            None,
+            None,
+            Some("iris.test"),
+            Some("iris.test"),
+            Some("iris.test"),
+            Some("iris.test"),
+        ]
     );
 }
 

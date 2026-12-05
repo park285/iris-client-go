@@ -166,7 +166,7 @@ async fn upload(client: &Client, call: Call) -> Result<(), Error> {
             .await
             .map(drop),
         Call::Images => client
-            .send_multiple_images("room-a", vec![first, second], &keyed("epoch-images-id"))
+            .send_multiple_images("room-a", &[first, second], &keyed("epoch-images-id"))
             .await
             .map(drop),
         _ => client

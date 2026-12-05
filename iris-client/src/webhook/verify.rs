@@ -4,11 +4,11 @@ mod tests;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::uri::{Authority, PathAndQuery};
-use http::{HeaderMap, HeaderName, HeaderValue, Uri, header};
+use http::{HeaderMap, HeaderName, HeaderValue, Uri, Version, header};
 
 use crate::hmac::{
     IRIS_BODY_SHA256, IRIS_MESSAGE_ID, IRIS_NONCE, IRIS_SIGNATURE, IRIS_SIGNATURE_VERSION,
-    IRIS_TIMESTAMP, SIGNATURE_VERSION_V3, normalize_message_id,
+    IRIS_TIMESTAMP, SIGNATURE_VERSION_V3, normalize_message_id, same_authority,
 };
 
 const NANOS_PER_MILLI: i128 = 1_000_000;
@@ -106,8 +106,25 @@ pub(super) fn request_target(uri: &Uri) -> &str {
     uri.path_and_query().map_or("/", PathAndQuery::as_str)
 }
 
-pub(super) fn request_authority<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<&'a str> {
-    uri.authority()
-        .map(Authority::as_str)
-        .or_else(|| single_value(headers, &header::HOST).and_then(header_text))
+pub(super) fn request_authority<'a>(
+    uri: &'a Uri,
+    version: Version,
+    headers: &'a HeaderMap,
+) -> Option<&'a str> {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = hosts.next();
+    if hosts.next().is_some() {
+        return None;
+    }
+    let host = match host {
+        Some(value) => Some(header_text(value)?),
+        None => None,
+    };
+    let Some(authority) = uri.authority().map(Authority::as_str) else {
+        return host;
+    };
+    match host {
+        Some(host) if version >= Version::HTTP_2 && !same_authority(authority, host) => None,
+        _ => Some(authority),
+    }
 }

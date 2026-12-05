@@ -2,6 +2,7 @@ use std::future::ready;
 use std::io::Write;
 
 use http::Method;
+use http::header::CONNECTION;
 
 use super::support::{Reply, TOKEN, serve, serve_protected, success_for};
 use crate::client::{Client, SendOptions, TransportKind};
@@ -33,6 +34,7 @@ async fn http1_transport_allows_only_loopback_probes() {
     assert_eq!(requests[0].method, Method::GET);
     assert_eq!(requests[0].target, "/ready");
     assert!(!requests[0].has_signing_headers());
+    assert_eq!(requests[0].header(&CONNECTION), Some("close"));
 }
 
 #[tokio::test]

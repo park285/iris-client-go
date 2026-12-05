@@ -16,7 +16,9 @@ use tokio::time::Instant;
 use super::retry::{INITIAL_BACKOFF, MAX_BACKOFF, parse_retry_after, retry_delay, retryable_reply};
 use super::{Inner, PATH_HEALTH, PATH_READY, PATH_REPLY};
 use crate::endpoint::BaseEndpoint;
-use crate::error::{AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError};
+use crate::error::{
+    AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError, redacted_url,
+};
 use crate::hmac::{
     IRIS_BODY_SHA256, IRIS_NONCE, IRIS_SIGNATURE, IRIS_TIMESTAMP, TargetError, Transcript,
     canonical_request_target, hex,
@@ -125,7 +127,7 @@ fn now_millis() -> Result<u128, Error> {
 
 fn header(value: &str) -> Result<HeaderValue, Error> {
     HeaderValue::from_str(value)
-        .map_err(|error| Error::message(format!("build iris request: {error}")))
+        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))
 }
 
 impl Inner {
@@ -151,16 +153,14 @@ impl Inner {
         let target = canonical_request_target(&prepared.path).map_err(target_error)?;
         let timestamp = now_millis()?.to_string();
         let nonce = nonce(&epoch)?;
-        let signature = self.signer.sign(
-            &Transcript {
-                method: prepared.method.as_str(),
-                target: &target,
-                timestamp: &timestamp,
-                nonce: &nonce,
-                body_sha256: &prepared.body_sha256,
-            }
-            .canonical(),
-        );
+        let signature = Transcript {
+            method: prepared.method.as_str(),
+            target: &target,
+            timestamp: &timestamp,
+            nonce: &nonce,
+            body_sha256: &prepared.body_sha256,
+        }
+        .sign(&self.signer);
         let mut headers = HeaderMap::new();
         headers.insert(IRIS_TIMESTAMP, header(&timestamp)?);
         headers.insert(IRIS_NONCE, header(&nonce)?);
@@ -235,7 +235,8 @@ impl Inner {
     ) -> Result<T, Error> {
         let mut body = incoming.body;
         let read = read_first_value(&mut body, deadline).await;
-        let value = decode_first_value(&read).map_err(|error| decode_failure(call, error))?;
+        let value = decode_first_value(&read)
+            .map_err(|error| decode_failure(call, error, read.failure.is_some()))?;
         let drain_deadline = deadline.min(Instant::now() + SUCCESS_DRAIN_TIMEOUT.min(self.timeout));
         let trailer = Trailer {
             seen: read.buffer.len() - read.end.unwrap_or(read.buffer.len()),
@@ -262,8 +263,8 @@ impl Inner {
         let outgoing = self
             .sign(&prepared, deadline)
             .await
-            .map_err(|error| error.context(&format!("get {path}")))?;
-        let url = crate::error::redacted_url(&format!("{}{path}", self.base.as_str()));
+            .map_err(|error| error.context(&format!("get {}", redacted_url(path))))?;
+        let url = redacted_url(&format!("{}{path}", self.base.as_str()));
         let call = Call {
             prepared: &prepared,
             op: "get",
@@ -378,10 +379,17 @@ impl Inner {
         };
         let mut incoming = self.execute(outgoing, &call, &mut attempt).await?;
         let context = format!("decode {path} response");
-        let payload = read_strict(&mut incoming.body, deadline)
+        let payload = read_capped(&mut incoming.body, deadline, STRICT_RESPONSE_MAX_BYTES)
             .await
-            .map_err(|error| error.context(&context))?;
-        json::decode(&payload).map_err(|error| Error::message(format!("{context}: {error}")))
+            .map_err(|error| match error {
+                ReadError::TooLarge { .. } => {
+                    too_large(STRICT_RESPONSE_MAX_BYTES).context(&context)
+                }
+                ReadError::Body(error) => {
+                    unknown_outcome(&call, error.context("read body").context(&context))
+                }
+            })?;
+        json::decode(&payload).map_err(|error| Error::caused(format!("{context}: {error}"), error))
     }
 }
 
@@ -416,33 +424,32 @@ impl RetryState {
 }
 
 fn response_failure(call: &Call<'_>, failure: HttpError) -> Error {
-    let error = Error::http(failure).context(&format!("{} {}", call.op, call.path));
+    let error = Error::http(failure).context(&format!("{} {}", call.op, redacted_url(call.path)));
     if error.is(Sentinel::NotSent) {
         return error.stop();
     }
     error
 }
 
-fn decode_failure(call: &Call<'_>, error: Error) -> Error {
-    let error = error.context(&format!("decode {} response", call.path));
-    if call.op != "post" {
-        return error;
+fn decode_failure(call: &Call<'_>, error: Error, interrupted: bool) -> Error {
+    let error = error.context(&format!("decode {} response", redacted_url(call.path)));
+    if call.op == "post" || interrupted {
+        return unknown_outcome(call, error);
     }
+    error
+}
+
+fn unknown_outcome(call: &Call<'_>, cause: Error) -> Error {
     Error::transport(TransportError {
         op: call.op.to_owned(),
         url: call.path.to_owned(),
         idempotent: call.idempotent,
-        cause: Some(error),
+        cause: Some(cause),
     })
 }
 
 fn trailer_failure(call: &Call<'_>, error: Error) -> Error {
-    Error::transport(TransportError {
-        op: call.op.to_owned(),
-        url: call.path.to_owned(),
-        idempotent: call.idempotent,
-        cause: Some(error.context("decode response trailer")),
-    })
+    unknown_outcome(call, error.context("decode response trailer"))
 }
 
 struct FirstValue {
@@ -497,7 +504,7 @@ fn decode_first_value<T: DeserializeOwned>(read: &FirstValue) -> Result<T, Error
         return Err(too_large(TYPED_RESPONSE_MAX_BYTES));
     }
     let value = &read.buffer[..read.end.unwrap_or(read.buffer.len())];
-    json::decode(value).map_err(|error| Error::message(error.to_string()))
+    json::decode(value).map_err(|error| Error::caused(error.to_string(), error))
 }
 
 #[derive(Clone, Copy)]
@@ -558,15 +565,6 @@ pub(super) async fn read_capped(
     tokio::time::timeout_at(deadline, httputil::read_limited(body, limit))
         .await
         .unwrap_or_else(|_| Err(ReadError::Body(Error::sentinel(Sentinel::DeadlineExceeded))))
-}
-
-async fn read_strict(body: &mut Body, deadline: Instant) -> Result<Bytes, Error> {
-    read_capped(body, deadline, STRICT_RESPONSE_MAX_BYTES)
-        .await
-        .map_err(|error| match error {
-            ReadError::TooLarge { .. } => too_large(STRICT_RESPONSE_MAX_BYTES),
-            ReadError::Body(error) => error.context("read body"),
-        })
 }
 
 #[derive(Deserialize)]

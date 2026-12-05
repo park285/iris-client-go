@@ -2,6 +2,7 @@
 mod tests;
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,10 +90,8 @@ impl HttpError {
 
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let target = match self.url.trim() {
-            "" => "request",
-            target => target,
-        };
+        let url = redacted_url(&self.url);
+        let target = if url.is_empty() { "request" } else { &url };
         let body = crate::redact::redact(&self.body);
         if body.is_empty() {
             write!(f, "iris {target} returned {}", self.status)
@@ -106,12 +105,14 @@ impl fmt::Debug for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HttpError")
             .field("status", &self.status)
-            .field("url", &self.url)
+            .field("url", &redacted_url(&self.url))
             .field("code", &self.code)
             .field("body", &crate::redact::redact(&self.body))
             .finish_non_exhaustive()
     }
 }
+
+impl std::error::Error for HttpError {}
 
 #[derive(Clone)]
 pub struct TransportError {
@@ -164,10 +165,24 @@ impl fmt::Debug for TransportError {
     }
 }
 
+impl std::error::Error for TransportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause
+            .as_ref()
+            .map(|cause| cause as &(dyn std::error::Error + 'static))
+    }
+}
+
+type Foreign = Arc<dyn std::error::Error + Send + Sync>;
+
 #[derive(Clone)]
 enum Node {
     Sentinel(Sentinel),
     Message(String),
+    Caused {
+        message: String,
+        cause: Foreign,
+    },
     Wrap {
         message: String,
         sources: Vec<Error>,
@@ -193,6 +208,16 @@ impl Error {
 
     pub(crate) fn message(message: impl Into<String>) -> Self {
         Self::from_node(Node::Message(message.into()))
+    }
+
+    pub(crate) fn caused(
+        message: impl Into<String>,
+        cause: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::from_node(Node::Caused {
+            message: message.into(),
+            cause: Arc::new(cause),
+        })
     }
 
     pub(crate) fn wrap(message: impl Into<String>, sources: Vec<Self>) -> Self {
@@ -238,7 +263,11 @@ impl Error {
             Node::Sentinel(sentinel) => *sentinel == target,
             Node::Http(error) => error.is(target),
             Node::Transport(error) => error.is(target),
-            Node::Message(_) | Node::Wrap { .. } | Node::Context { .. } | Node::Stop(_) => false,
+            Node::Message(_)
+            | Node::Caused { .. }
+            | Node::Wrap { .. }
+            | Node::Context { .. }
+            | Node::Stop(_) => false,
         };
         matched || self.children().iter().any(|child| child.is(target))
     }
@@ -248,7 +277,7 @@ impl Error {
             Node::Wrap { sources, .. } => sources,
             Node::Transport(error) => error.cause.as_slice(),
             Node::Context { inner, .. } | Node::Stop(inner) => std::slice::from_ref(inner),
-            Node::Sentinel(_) | Node::Message(_) | Node::Http(_) => &[],
+            Node::Sentinel(_) | Node::Message(_) | Node::Caused { .. } | Node::Http(_) => &[],
         }
     }
 
@@ -334,7 +363,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &*self.node {
             Node::Sentinel(sentinel) => f.write_str(sentinel.text()),
-            Node::Message(message) | Node::Wrap { message, .. } => f.write_str(message),
+            Node::Message(message) | Node::Caused { message, .. } | Node::Wrap { message, .. } => {
+                f.write_str(message)
+            }
             Node::Context { prefix, inner } => write!(f, "{prefix}: {inner}"),
             Node::Http(error) => error.fmt(f),
             Node::Transport(error) => error.fmt(f),
@@ -356,6 +387,9 @@ impl fmt::Debug for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Node::Caused { cause, .. } = &*self.node {
+            return Some(&**cause);
+        }
         let children = self.children();
         children
             .iter()
