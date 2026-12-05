@@ -296,6 +296,11 @@ async fn connection_is_reused_until_close_and_refused_after() {
     client.close().await;
     let error = client.ping().await.expect_err("ping after close");
     assert!(error.is_transport() && !error.is_not_sent(), "{error}");
+    let reply = client
+        .send_message("room-a", "hello", &SendOptions::default())
+        .await
+        .expect_err("reply after close");
+    assert!(reply.is_not_sent(), "{reply}");
     assert_eq!(server.connections(), 1);
 }
 
