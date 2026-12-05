@@ -136,7 +136,11 @@ impl Inner {
         if !self.http1_probe_only || probe {
             return Ok(());
         }
-        let message = format!("{method} {path}: {}", Sentinel::Http1ProbeOnly.text());
+        let message = format!(
+            "{method} {}: {}",
+            redacted_url(path),
+            Sentinel::Http1ProbeOnly.text()
+        );
         Err(Error::not_sent(
             &message,
             vec![Error::sentinel(Sentinel::Http1ProbeOnly)],

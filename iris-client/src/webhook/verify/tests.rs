@@ -119,7 +119,12 @@ fn signed_headers_and_host_must_not_repeat() {
 fn authority_and_host_must_agree_above_http_1() {
     let authority: http::Uri = "https://iris.test/webhook".parse().expect("uri");
     let host = |value: &'static [u8]| headers(&http::header::HOST, &[value]);
-    let (other, same, cased) = (host(b"evil.test"), host(b"iris.test"), host(b"IRIS.test"));
+    let (other, same, cased, empty) = (
+        host(b"evil.test"),
+        host(b"iris.test"),
+        host(b"IRIS.test"),
+        host(b""),
+    );
     assert_eq!(
         [
             request_authority(&authority, Version::HTTP_3, &other),
@@ -127,11 +132,13 @@ fn authority_and_host_must_agree_above_http_1() {
             request_authority(&authority, Version::HTTP_3, &same),
             request_authority(&authority, Version::HTTP_3, &cased),
             request_authority(&authority, Version::HTTP_3, &HeaderMap::new()),
+            request_authority(&authority, Version::HTTP_3, &empty),
             request_authority(&authority, Version::HTTP_11, &other),
         ],
         [
             None,
             None,
+            Some("iris.test"),
             Some("iris.test"),
             Some("iris.test"),
             Some("iris.test"),

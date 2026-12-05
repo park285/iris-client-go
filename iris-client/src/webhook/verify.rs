@@ -124,7 +124,13 @@ pub(super) fn request_authority<'a>(
         return host;
     };
     match host {
-        Some(host) if version >= Version::HTTP_2 && !same_authority(authority, host) => None,
+        Some(host)
+            if !host.is_empty()
+                && version >= Version::HTTP_2
+                && !same_authority(authority, host) =>
+        {
+            None
+        }
         _ => Some(authority),
     }
 }

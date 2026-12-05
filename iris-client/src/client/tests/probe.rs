@@ -29,6 +29,12 @@ async fn http1_transport_allows_only_loopback_probes() {
     );
     let rooms = client.get_rooms().await.expect_err("probe only");
     assert!(rooms.is_not_sent() && !rooms.is_transport(), "{rooms}");
+    let search = client
+        .search_nickname_history_exact(1, "secret-nickname", None)
+        .await
+        .expect_err("probe only");
+    assert!(search.is_not_sent(), "{search}");
+    assert!(!search.to_string().contains("secret-nickname"), "{search}");
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].method, Method::GET);

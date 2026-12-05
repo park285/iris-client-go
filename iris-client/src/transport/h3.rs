@@ -97,7 +97,7 @@ impl H3Transport {
             Kind::Unusable => {
                 let denied = denied();
                 let message = format!("{denied}: reject h3 dial addr {authority}: {error}");
-                Error::not_sent(&message, vec![denied])
+                Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
             Kind::Denied => {
                 let denied = denied();
