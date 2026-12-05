@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Write;
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,20 +89,33 @@ fn host_port(authority: &Authority) -> &str {
     text.rsplit_once('@').map_or(text, |(_, host)| host)
 }
 
+fn location_origin(base_scheme: &str, location: &[u8]) -> Option<String> {
+    let mut text = String::with_capacity(location.len());
+    if location.starts_with(b"//") {
+        text.push_str(base_scheme);
+        text.push(':');
+    }
+    for &byte in location {
+        if byte.is_ascii_graphic() {
+            text.push(char::from(byte));
+        } else {
+            let _ = write!(text, "%{byte:02X}");
+        }
+    }
+    let uri = text.parse::<Uri>().ok()?;
+    Some(origin(uri.scheme_str()?, host_port(uri.authority()?)))
+}
+
 pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Error> {
     if !REDIRECT_STATUSES.contains(&incoming.status) {
         return None;
     }
-    let location = incoming.headers.get(LOCATION)?.to_str().ok()?;
+    let location = incoming.headers.get(LOCATION)?.as_bytes();
     if location.is_empty() {
         return None;
     }
     let from = origin(base.scheme(), base.host());
-    let to = location
-        .parse::<Uri>()
-        .ok()
-        .and_then(|uri| Some(origin(uri.scheme_str()?, host_port(uri.authority()?))))
-        .unwrap_or_else(|| from.clone());
+    let to = location_origin(base.scheme(), location).unwrap_or_else(|| from.clone());
     Some(Error::message(format!(
         "iris: refusing redirect of signed request from {from:?} to {to:?}"
     )))

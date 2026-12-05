@@ -171,7 +171,7 @@ Go SDK와 다른 점은 다음과 같습니다.
 - HTTP/1 probe는 같은 후보를 3초 dial 기한 하나 안에서 차례로 시도합니다. 앞 주소가 응답하지 않으면 그 주소가 기한을 모두 써서 다음 주소를
   시도하지 못하고, 오류는 마지막으로 시도한 주소의 것입니다. Go `net.Dialer`는 기한을 주소별로 나누고 주소 패밀리 사이에 300 ms 뒤 대체 연결을 시작합니다.
 - `timeout`과 `DialGuardOptions`의 `ttl`·`resolve_timeout`은 30년을 넘는 값을 30년으로 줄여 씁니다(`Duration::MAX`도 받음).
-- `build()`는 `http::Uri`로 나타낼 수 없는 base URL(호스트의 `<`·`>`·`"` 등)을 거절합니다. Go는 같은 URL로 client를 만들고 첫 요청에서 실패합니다.
+- `parse_base_endpoint`와 `build()`는 `http::Uri`로 나타낼 수 없는 base URL(호스트의 `<`·`>`·`"` 등)을 거절합니다. Go는 같은 URL로 client를 만들고 첫 요청에서 실패합니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.

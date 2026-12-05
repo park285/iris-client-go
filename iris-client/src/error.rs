@@ -387,8 +387,10 @@ impl fmt::Debug for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        if let Node::Caused { cause, .. } = &*self.node {
-            return Some(&**cause);
+        match &*self.node {
+            Node::Caused { cause, .. } => return Some(&**cause),
+            Node::Stop(inner) => return inner.source(),
+            _ => {}
         }
         let children = self.children();
         children

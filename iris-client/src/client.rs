@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::{Method, Uri};
+use http::Method;
 use serde::Serialize;
 use tokio::time::Instant;
 
@@ -272,9 +272,6 @@ impl ClientBuilder {
         }
         let base = endpoint::parse(base_url)
             .map_err(|message| Error::message(format!("iris: invalid base endpoint: {message}")))?;
-        base.as_str().parse::<Uri>().map_err(|error| {
-            Error::caused(format!("iris: invalid base endpoint: {error}"), error)
-        })?;
         let transport = self
             .select_transport(&base)
             .map_err(|error| error.context("select transport"))?;

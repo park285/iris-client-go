@@ -9,6 +9,7 @@ fn parse_trims_input_and_only_trailing_separators() {
     assert_eq!(endpoint.port(), None);
     let public = parse_base_endpoint("https://iris.example/deployment///").expect("parse");
     assert_eq!(public.as_str(), "https://iris.example/deployment");
+    assert!(parse_base_endpoint("https://iris<test>.invalid").is_err());
 }
 
 #[test]
@@ -31,6 +32,7 @@ fn parse_rejects_unsafe_or_ambiguous_shapes() {
         "http://127.0.0.1:99999",
         "https://[::1]:",
         "https://[fe80::1%25eth0]:3000",
+        "https://iris<test>.invalid",
     ] {
         assert!(parse(raw).is_err(), "{raw:?}");
     }
