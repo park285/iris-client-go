@@ -398,7 +398,7 @@ func (c *APIClient) newSignedStreamRequest(ctx context.Context, method, path str
 
 func (c *APIClient) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
 	if c.http1ProbeOnly && !isHTTP1ProbeRoute(method, path) {
-		return nil, fmt.Errorf("%w: %s %s: %w", ErrNotSent, method, path, errHTTP1ProbeOnly)
+		return nil, fmt.Errorf("%w: %s %s: %w", ErrNotSent, method, redactedURLForError(path), errHTTP1ProbeOnly)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)

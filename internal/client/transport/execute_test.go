@@ -86,4 +86,17 @@ func TestErrorMessagesOmitTheRequestQuery(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "secret-nickname") || !strings.Contains(err.Error(), "returned 500: boom") {
 		t.Fatalf("error must keep status and body but drop the query: %v", err)
 	}
+
+	unreachable := newEpochTestClient(t, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == authEpochPath {
+			return epochResponse(http.StatusOK, epochDocument(testAuthEpoch)), nil
+		}
+
+		return nil, io.ErrUnexpectedEOF
+	}))
+
+	_, err = unreachable.SearchNicknameHistoryExact(t.Context(), 1, "secret-nickname", 5)
+	if !errors.Is(err, ErrTransport) || !errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "secret-nickname") {
+		t.Fatalf("transport failure must keep its cause but drop the query: %v", err)
+	}
 }

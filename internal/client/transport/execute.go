@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -49,11 +50,20 @@ func (b *bodyReadFailure) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func withoutQuery(err error) error {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if !ok {
+		return err
+	}
+
+	return &url.Error{Op: urlErr.Op, URL: redactedURLForError(urlErr.URL), Err: urlErr.Err}
+}
+
 func (c *APIClient) do(req *http.Request, op, path, errURL string, idempotent bool, epochRefreshed *bool) (*http.Response, error) {
 	for {
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, &TransportError{Op: op, URL: errURL, Err: err, Idempotent: idempotent}
+			return nil, &TransportError{Op: op, URL: errURL, Err: withoutQuery(err), Idempotent: idempotent}
 		}
 
 		if isSuccessfulHTTPStatus(resp.StatusCode) {
