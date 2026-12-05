@@ -11,6 +11,9 @@ fn json_media_type_follows_go_mime_parsing() {
         "application/json; charset=utf-8; charset=utf-8",
         "application/json; q=\"a\\\"b\"",
         "application/json; name=\"\"",
+        "application/json; Charset=utf-8; charset=\"utf-8\"",
+        "application/json; a=\"x\\y\"; A=\"x\\y\"",
+        "  APPLICATION/Json  ",
     ];
     for value in accepted {
         assert!(is_json(value), "{value:?}");
@@ -27,6 +30,11 @@ fn json_media_type_follows_go_mime_parsing() {
         "application/json; x=\"unterminated",
         "application/json; x=\"a\r\nb\"",
         "application/json-patch+json",
+        "application/json; Charset=utf-8; charset=UTF-8",
+        "application/json; a=1; b=2; A=3",
+        "application/json; a=\"x\\y\"; a=\"xy\"",
+        "application/json;;",
+        "application/\u{212a}son",
     ];
     for value in rejected {
         assert!(!is_json(value), "{value:?}");

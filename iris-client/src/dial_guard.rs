@@ -20,6 +20,7 @@ use crate::transport::{DialGuard, GuardError, GuardFuture};
 
 const DEFAULT_TTL: Duration = Duration::from_secs(60);
 const DEFAULT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+const FAILED_REFRESH_RETRY: Duration = Duration::from_secs(5);
 
 pub type Lookup<'a> = Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send + 'a>>;
 
@@ -197,12 +198,15 @@ impl State {
         let task_state = Arc::clone(state);
         tokio::spawn(async move {
             let finished = Arc::clone(&task_state);
-            let _done = DropGuard::new(sender, move |sender| {
-                finished.finish_refresh();
+            let mut done = DropGuard::new((sender, false), move |(sender, refreshed)| {
+                finished.finish_refresh(refreshed);
                 sender.send_replace(());
             });
             match task_state.resolve().await {
-                Ok(allowed) => task_state.lock().allowed = allowed,
+                Ok(allowed) => {
+                    task_state.lock().allowed = allowed;
+                    done.1 = true;
+                }
                 Err(error) => tracing::warn!(
                     host = %task_state.host,
                     err = %error,
@@ -213,9 +217,14 @@ impl State {
         Some(receiver)
     }
 
-    fn finish_refresh(&self) {
+    fn finish_refresh(&self, refreshed: bool) {
         let mut current = self.lock();
-        current.expires_at = Some(Instant::now() + self.ttl);
+        let valid_for = if refreshed {
+            self.ttl
+        } else {
+            self.ttl.min(FAILED_REFRESH_RETRY)
+        };
+        current.expires_at = Some(Instant::now() + valid_for);
         current.refresh = None;
     }
 }

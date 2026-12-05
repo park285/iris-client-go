@@ -7,6 +7,8 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **Rust TLS 암호 공급자를 aws-lc-rs로 전환:** `iris-client`의 rustls·quinn·rcgen 공급자와 HMAC·SHA-256·난수를 ring에서 aws-lc-rs로 바꾸고 rustls를 0.23.48로 올렸습니다. H3 연결은 하이브리드 양자내성 키 교환 `X25519MLKEM768`을 먼저 제안하며, Go 1.27 `crypto/tls`와 양방향으로 이 방식이 협상됩니다. 서명 값과 webhook v3 판정은 같습니다. shared-rs도 aws-lc-rs 공급자를 쓰는 rev로 함께 올려 빌드 대상 의존성 그래프에 ring이 남지 않습니다. 공개 Go API는 바뀌지 않습니다.
+- **Rust iris-client 적대 리뷰 반영:** `webhook::is_open_chat`을 추가했습니다(shared-go `kakaoformat.IsOpenChat`). `HttpError::retry_after`는 `Option<Duration>`, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`이 됐습니다. `Error::source()`는 분류 표지를 건너뛰고 실제 원인(예: HTTP 503)을 돌려주며, `context()`는 문구를 미리 만들지 않습니다. Retry-After 날짜 형식도 초 형식과 같은 상한을 씁니다. 오류 본문을 512바이트에서 자를 때 UTF-8 문자 중간을 자르지 않고, 헤더 값 가림은 빈 값 뒤의 다음 줄을 가리지 않습니다. webhook 서명 헤더와 `Host`가 중복되면 거부하고, dial guard 주소 갱신이 실패하면 5초 뒤 다시 시도합니다. `transport::Body`가 `http_body::Body`를 구현해 응답 본문 제한 읽기를 `httputil::read_limited`로 통일했고, 한도를 넘은 typed 응답은 디코드하지 않고 바로 응답 한도 초과로 끝냅니다. webhook Content-Type 판정은 요청마다 HashMap을 만들지 않고, 답장 옵션은 한 번 검사한 결과를 그대로 보내며, 캐시한 epoch는 `Arc<str>`로 공유합니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust 크레이트 라이선스 파일:** `iris-client` 크레이트 디렉터리에 루트 `LICENSE`를 가리키는 `LICENSE`를 두고, 같은 수정이 들어간 shared-rs `f183ab1`로 올렸습니다. Git 의존으로 받은 크레이트도 라이선스 원문을 함께 싣습니다. 공개 Go API는 바뀌지 않습니다.
 - **shared-rs `17f61fc`로 상향:** `iris_h3::Client::close`가 연결 종료 신호를 보낸 뒤 반환합니다(최대 100 ms 대기). Rust `Client::close`도 이 대기를 물려받습니다. 공개 Go API는 바뀌지 않습니다.
 - **Rust webhook 본문 한도 타입:** `webhook::HandlerBuilder::max_body_bytes`가 `usize` 대신 `u64`를 받습니다. 본문 읽기(`httputil::read_limited`)와 같은 타입이라 변환이 없어집니다. shared-rs를 `90aa710`으로 올려 H3 CA 파일 읽기 실패의 원인 오류(`io::Error`)가 `source()`로 남습니다.

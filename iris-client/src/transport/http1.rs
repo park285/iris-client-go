@@ -10,13 +10,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{CONTENT_LENGTH, HOST};
 use http::{HeaderValue, Uri};
-use http_body::{Frame, SizeHint};
-use http_body_util::BodyExt;
+use http_body::{Body as _, Frame, SizeHint};
 use hyper::body::Incoming as HyperBody;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
-use super::{Body, Driver, Incoming, Outgoing, spawn_driver, transport_failure};
+use super::{Body, Driver, FramePoll, Incoming, Outgoing, spawn_driver, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::Error;
 
@@ -33,16 +32,14 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Error> {
-        loop {
-            let Some(frame) = self.inner.frame().await else {
-                return Ok(None);
-            };
-            let frame = frame.map_err(|error| transport_failure(&error))?;
-            if let Ok(data) = frame.into_data() {
-                return Ok(Some(data));
-            }
-        }
+    pub(crate) fn poll_frame(&mut self, context: &mut Context<'_>) -> FramePoll {
+        Pin::new(&mut self.inner)
+            .poll_frame(context)
+            .map_err(|error| transport_failure(&error))
+    }
+
+    pub(crate) fn size_hint(&self) -> SizeHint {
+        http_body::Body::size_hint(&self.inner)
     }
 }
 

@@ -3,10 +3,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use http::{HeaderMap, HeaderValue};
 
 use super::{
-    SignatureVersion, has_signature_headers, message_id_header, signature_version,
-    timestamp_within_replay_window,
+    SignatureVersion, has_signature_headers, message_id_header, request_authority,
+    signature_version, timestamp_within_replay_window, unique_value,
 };
-use crate::hmac::{IRIS_MESSAGE_ID, IRIS_NONCE, IRIS_SIGNATURE_VERSION};
+use crate::hmac::{IRIS_MESSAGE_ID, IRIS_NONCE, IRIS_SIGNATURE, IRIS_SIGNATURE_VERSION};
 
 type VersionCase<'a> = (&'a [u8], SignatureVersion);
 type MessageIdCase<'a> = (&'a [u8], Option<&'a str>);
@@ -87,6 +87,31 @@ fn signature_headers_are_detected_by_non_empty_first_value() {
         &[b"v9"]
     )));
     assert!(!has_signature_headers(&headers(&IRIS_MESSAGE_ID, &[b"id"])));
+}
+
+#[test]
+fn signed_headers_and_host_must_not_repeat() {
+    let single = headers(&IRIS_SIGNATURE, &[b" sig "]);
+    let repeated = headers(&IRIS_SIGNATURE, &[b"sig", b"forged"]);
+    assert_eq!(
+        (
+            unique_value(&single, &IRIS_SIGNATURE),
+            unique_value(&repeated, &IRIS_SIGNATURE)
+        ),
+        ("sig", "")
+    );
+    let origin_form: http::Uri = "/webhook".parse().expect("uri");
+    let absolute: http::Uri = "http://iris.test/webhook".parse().expect("uri");
+    let one_host = headers(&http::header::HOST, &[b"bot.test"]);
+    let two_hosts = headers(&http::header::HOST, &[b"bot.test", b"evil.test"]);
+    assert_eq!(
+        [
+            request_authority(&origin_form, &one_host),
+            request_authority(&origin_form, &two_hosts),
+            request_authority(&absolute, &two_hosts),
+        ],
+        [Some("bot.test"), None, Some("iris.test")]
+    );
 }
 
 const NOW_MS: i64 = 1_787_000_000_000;

@@ -60,7 +60,7 @@ fn assert_unknown_outcome(error: &Error) {
     assert!(error.is_transport() && error.is_retryable(), "{error}");
     assert!(error.transport_error().is_some(), "{error}");
     assert!(error.http_error().is_none(), "{error}");
-    assert_eq!(error.http_error_code(), "");
+    assert_eq!(error.http_error_code(), None);
 }
 
 #[tokio::test]
@@ -250,7 +250,7 @@ async fn admission_answer_replaces_unknown_outcome() {
     for (answer, code) in ADMISSION_ANSWERS {
         let server = first_attempt_aborts(answer).await;
         let error = send(&server, 2, &keyed()).await.expect_err("conflict");
-        assert_eq!(error.http_error_code(), code);
+        assert_eq!(error.http_error_code(), Some(code));
         assert!(!error.is_transport(), "{error}");
         assert_eq!(error.http_error().map(|failure| failure.status), Some(409));
     }

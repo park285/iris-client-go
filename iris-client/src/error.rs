@@ -63,18 +63,18 @@ pub const AUTH_EPOCH_MISMATCH_CODE: &str = "AUTH_EPOCH_MISMATCH";
 pub struct HttpError {
     pub status: u16,
     pub url: String,
-    pub retry_after: Duration,
+    pub retry_after: Option<Duration>,
     pub body: String,
-    pub(crate) code: String,
+    pub(crate) code: Option<String>,
 }
 
 impl HttpError {
-    pub fn code(&self) -> &str {
-        &self.code
+    pub fn code(&self) -> Option<&str> {
+        self.code.as_deref()
     }
 
     fn is(&self, target: Sentinel) -> bool {
-        if self.status == 401 && self.code == AUTH_EPOCH_MISMATCH_CODE {
+        if self.status == 401 && self.code() == Some(AUTH_EPOCH_MISMATCH_CODE) {
             return matches!(target, Sentinel::Retryable | Sentinel::NotSent);
         }
         match target {
@@ -172,6 +172,10 @@ enum Node {
         message: String,
         sources: Vec<Error>,
     },
+    Context {
+        prefix: String,
+        inner: Error,
+    },
     Http(HttpError),
     Transport(TransportError),
     Stop(Error),
@@ -205,8 +209,10 @@ impl Error {
     }
 
     pub(crate) fn context(self, prefix: &str) -> Self {
-        let message = format!("{prefix}: {self}");
-        Self::wrap(message, vec![self])
+        Self::from_node(Node::Context {
+            prefix: prefix.to_owned(),
+            inner: self,
+        })
     }
 
     pub(crate) fn http(error: HttpError) -> Self {
@@ -232,7 +238,7 @@ impl Error {
             Node::Sentinel(sentinel) => *sentinel == target,
             Node::Http(error) => error.is(target),
             Node::Transport(error) => error.is(target),
-            Node::Message(_) | Node::Wrap { .. } | Node::Stop(_) => false,
+            Node::Message(_) | Node::Wrap { .. } | Node::Context { .. } | Node::Stop(_) => false,
         };
         matched || self.children().iter().any(|child| child.is(target))
     }
@@ -241,7 +247,7 @@ impl Error {
         match &*self.node {
             Node::Wrap { sources, .. } => sources,
             Node::Transport(error) => error.cause.as_slice(),
-            Node::Stop(inner) => std::slice::from_ref(inner),
+            Node::Context { inner, .. } | Node::Stop(inner) => std::slice::from_ref(inner),
             Node::Sentinel(_) | Node::Message(_) | Node::Http(_) => &[],
         }
     }
@@ -296,8 +302,8 @@ impl Error {
         }
     }
 
-    pub fn http_error_code(&self) -> &str {
-        self.http_error().map_or("", HttpError::code)
+    pub fn http_error_code(&self) -> Option<&str> {
+        self.http_error().and_then(HttpError::code)
     }
 
     pub fn client_request_id_conflict_code(&self) -> Option<&str> {
@@ -312,7 +318,7 @@ impl Error {
             HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
         ]
         .into_iter()
-        .find(|code| *code == error.code)
+        .find(|code| error.code() == Some(*code))
     }
 
     pub fn is_pre_handoff_client_request_id_conflict(&self) -> bool {
@@ -329,6 +335,7 @@ impl fmt::Display for Error {
         match &*self.node {
             Node::Sentinel(sentinel) => f.write_str(sentinel.text()),
             Node::Message(message) | Node::Wrap { message, .. } => f.write_str(message),
+            Node::Context { prefix, inner } => write!(f, "{prefix}: {inner}"),
             Node::Http(error) => error.fmt(f),
             Node::Transport(error) => error.fmt(f),
             Node::Stop(inner) => inner.fmt(f),
@@ -349,8 +356,11 @@ impl fmt::Debug for Error {
 
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.children()
-            .first()
+        let children = self.children();
+        children
+            .iter()
+            .find(|child| !matches!(*child.node, Node::Sentinel(_)))
+            .or_else(|| children.first())
             .map(|child| child as &(dyn std::error::Error + 'static))
     }
 }

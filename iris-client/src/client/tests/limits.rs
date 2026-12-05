@@ -253,7 +253,7 @@ async fn conflict(body: String) -> Error {
 async fn error_code_is_read_before_truncation_and_redaction() {
     let raw = r#"{"message":"request failed","code":"CLIENT_REQUEST_ID_FAILED"}"#;
     let error = conflict(raw.to_owned()).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_FAILED");
+    assert_eq!(error.http_error_code(), Some("CLIENT_REQUEST_ID_FAILED"));
     assert_eq!(
         error.http_error().map(|failure| failure.body.as_str()),
         Some(raw)
@@ -263,7 +263,10 @@ async fn error_code_is_read_before_truncation_and_redaction() {
         "x".repeat(640)
     );
     let error = conflict(long).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_OUTCOME_UNKNOWN");
+    assert_eq!(
+        error.http_error_code(),
+        Some("CLIENT_REQUEST_ID_OUTCOME_UNKNOWN")
+    );
     assert!(
         error
             .http_error()
@@ -271,7 +274,7 @@ async fn error_code_is_read_before_truncation_and_redaction() {
     );
     let secret = r#"{"message":"Authorization: private-value","code":"CLIENT_REQUEST_ID_FAILED"}"#;
     let error = conflict(secret.to_owned()).await;
-    assert_eq!(error.http_error_code(), "CLIENT_REQUEST_ID_FAILED");
+    assert_eq!(error.http_error_code(), Some("CLIENT_REQUEST_ID_FAILED"));
     assert!(!error.to_string().contains("private-value"), "{error}");
 }
 
@@ -280,11 +283,7 @@ async fn error_code_requires_a_complete_in_budget_body() {
     let document = r#"{"code":"CLIENT_REQUEST_ID_FAILED"}"#;
     for (size, complete) in [(65_535, true), (65_536, true), (65_537, false)] {
         let body = format!("{document}{}", " ".repeat(size - document.len()));
-        let expected = if complete {
-            "CLIENT_REQUEST_ID_FAILED"
-        } else {
-            ""
-        };
+        let expected = complete.then_some("CLIENT_REQUEST_ID_FAILED");
         assert_eq!(conflict(body).await.http_error_code(), expected, "{size}");
     }
     let server = serve_protected(|_| async {
@@ -296,7 +295,7 @@ async fn error_code_requires_a_complete_in_budget_body() {
         .send_message("room-a", "hello", &SendOptions::default())
         .await
         .expect_err("conflict");
-    assert_eq!(error.http_error_code(), "");
+    assert_eq!(error.http_error_code(), None);
     assert_eq!(
         error.http_error().map(|failure| failure.status),
         Some(409),
@@ -314,7 +313,7 @@ async fn retry_after_header_is_kept_on_the_error() {
     .await;
     let error = server.client().get_rooms().await.expect_err("rate limited");
     assert_eq!(
-        error.http_error().map(|failure| failure.retry_after),
+        error.http_error().and_then(|failure| failure.retry_after),
         Some(Duration::from_secs(3))
     );
 }

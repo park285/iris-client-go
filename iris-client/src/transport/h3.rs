@@ -3,15 +3,17 @@ mod tests;
 
 use std::net::IpAddr;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Context;
 use std::time::Duration;
 
-use bytes::Bytes;
 use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, Uri};
+use http_body::{Body as _, SizeHint};
 use iris_h3::{Client, ClientOptions, Kind, QuicSettings, RecvBody, Roots};
 
-use super::{Body, DialGuard, Incoming, Outgoing, transport_failure};
+use super::{Body, DialGuard, FramePoll, Incoming, Outgoing, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::{Error, Sentinel};
 
@@ -33,11 +35,14 @@ pub struct H3Transport {
 pub struct Stream(RecvBody);
 
 impl Stream {
-    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Error> {
-        self.0
-            .next()
-            .await
+    pub(crate) fn poll_frame(&mut self, context: &mut Context<'_>) -> FramePoll {
+        Pin::new(&mut self.0)
+            .poll_frame(context)
             .map_err(|error| transport_failure(&error))
+    }
+
+    pub(crate) fn size_hint(&self) -> SizeHint {
+        http_body::Body::size_hint(&self.0)
     }
 }
 

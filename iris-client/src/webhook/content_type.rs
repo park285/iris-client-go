@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::borrow::Cow;
 
 const TSPECIALS: &str = "()<>@,;:\\\"/[]?=";
 const CONTENT_TYPE_JSON: &str = "application/json";
+
+type Consumed<'a> = (Cow<'a, str>, &'a str);
 
 fn is_token_char(character: char) -> bool {
     character > ' ' && character < '\u{7f}' && !TSPECIALS.contains(character)
@@ -17,12 +19,16 @@ fn consume_token(value: &str) -> (&str, &str) {
     value.split_at(end)
 }
 
-fn consume_quoted(quoted: &str) -> Option<(String, &str)> {
+fn consume_quoted(quoted: &str) -> Option<Consumed<'_>> {
+    let end = quoted.find(['"', '\\', '\r', '\n'])?;
+    if quoted[end..].starts_with('"') {
+        return Some((Cow::Borrowed(&quoted[..end]), &quoted[end + 1..]));
+    }
     let mut value = String::new();
     let mut characters = quoted.char_indices().peekable();
     while let Some((index, character)) = characters.next() {
         match character {
-            '"' => return Some((value, &quoted[index + 1..])),
+            '"' => return Some((Cow::Owned(value), &quoted[index + 1..])),
             '\r' | '\n' => return None,
             '\\' => match characters.peek() {
                 Some(&(_, next)) if TSPECIALS.contains(next) => {
@@ -37,17 +43,17 @@ fn consume_quoted(quoted: &str) -> Option<(String, &str)> {
     None
 }
 
-fn consume_value(value: &str) -> Option<(String, &str)> {
+fn consume_value(value: &str) -> Option<Consumed<'_>> {
     if let Some(quoted) = value.strip_prefix('"') {
         return consume_quoted(quoted);
     }
     let (token, rest) = consume_token(value);
-    (!token.is_empty()).then(|| (token.to_owned(), rest))
+    (!token.is_empty()).then_some((Cow::Borrowed(token), rest))
 }
 
 struct Parameter<'a> {
-    name: String,
-    value: String,
+    name: &'a str,
+    value: Cow<'a, str>,
     rest: &'a str,
 }
 
@@ -58,31 +64,22 @@ fn consume_parameter(value: &str) -> Option<Parameter<'_>> {
         return None;
     }
     let rest = rest.trim_start().strip_prefix('=')?.trim_start();
-    let (parameter, rest) = consume_value(rest)?;
-    Some(Parameter {
-        name: name.to_lowercase(),
-        value: parameter,
-        rest,
-    })
+    let (value, rest) = consume_value(rest)?;
+    Some(Parameter { name, value, rest })
 }
 
-fn valid_media_type(media_type: &str) -> bool {
-    let (kind, rest) = consume_token(media_type);
-    if kind.is_empty() {
-        return false;
+fn conflicts(mut earlier: &str, parameter: &Parameter<'_>) -> bool {
+    while let Some(seen) = consume_parameter(earlier) {
+        if seen.name.eq_ignore_ascii_case(parameter.name) && seen.value != parameter.value {
+            return true;
+        }
+        earlier = seen.rest;
     }
-    if rest.is_empty() {
-        return true;
-    }
-    let Some(rest) = rest.strip_prefix('/') else {
-        return false;
-    };
-    let (subtype, rest) = consume_token(rest);
-    !subtype.is_empty() && rest.is_empty()
+    false
 }
 
-fn valid_parameters(mut rest: &str) -> bool {
-    let mut parameters: HashMap<String, String> = HashMap::new();
+fn valid_parameters(parameters: &str) -> bool {
+    let mut rest = parameters;
     loop {
         rest = rest.trim_start();
         if rest.is_empty() {
@@ -91,23 +88,14 @@ fn valid_parameters(mut rest: &str) -> bool {
         let Some(parameter) = consume_parameter(rest) else {
             return rest.trim() == ";";
         };
-        if parameters
-            .get(&parameter.name)
-            .is_some_and(|existing| *existing != parameter.value)
-        {
+        if conflicts(&parameters[..parameters.len() - rest.len()], &parameter) {
             return false;
         }
         rest = parameter.rest;
-        parameters.insert(parameter.name, parameter.value);
     }
 }
 
-fn media_type(value: &str) -> Option<String> {
-    let base = value.split_once(';').map_or(value, |(base, _)| base);
-    let media_type = base.to_lowercase().trim().to_owned();
-    (valid_media_type(&media_type) && valid_parameters(&value[base.len()..])).then_some(media_type)
-}
-
 pub(super) fn is_json(value: &str) -> bool {
-    media_type(value).is_some_and(|media_type| media_type == CONTENT_TYPE_JSON)
+    let base = value.split_once(';').map_or(value, |(base, _)| base);
+    base.trim().eq_ignore_ascii_case(CONTENT_TYPE_JSON) && valid_parameters(&value[base.len()..])
 }

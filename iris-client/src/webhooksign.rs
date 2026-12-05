@@ -3,9 +3,9 @@ mod tests;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use http::uri::Authority;
 use http::{HeaderMap, HeaderValue, Method, Request, header};
-use ring::rand::{SecureRandom, SystemRandom};
 
 use crate::error::Error;
 use crate::hmac::{

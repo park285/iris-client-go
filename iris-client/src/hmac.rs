@@ -4,9 +4,9 @@ mod tests;
 use std::fmt::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::hmac;
 use http::HeaderName;
-use ring::digest::{SHA256, digest};
-use ring::hmac;
 
 use crate::error::Sentinel;
 

@@ -4,10 +4,11 @@ mod tests;
 use std::future::Future;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Uri};
-use ring::rand::{SecureRandom, SystemRandom};
+use httputil::ReadError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::time::Instant;
@@ -63,13 +64,11 @@ pub async fn bounded<T>(
         .unwrap_or_else(|_| Err(Error::sentinel(Sentinel::DeadlineExceeded)))
 }
 
-pub fn retry_after_of(headers: &HeaderMap) -> Duration {
+pub fn retry_after_of(headers: &HeaderMap) -> Option<Duration> {
     headers
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .map_or(Duration::ZERO, |value| {
-            parse_retry_after(value, SystemTime::now())
-        })
+        .and_then(|value| parse_retry_after(value, SystemTime::now()))
 }
 
 fn too_large(limit: usize) -> Error {
@@ -491,23 +490,14 @@ async fn read_first_value(body: &mut Body, deadline: Instant) -> FirstValue {
 }
 
 fn decode_first_value<T: DeserializeOwned>(read: &FirstValue) -> Result<T, Error> {
-    let oversized = read.buffer.len() > TYPED_RESPONSE_MAX_BYTES;
-    let decoded = match (&read.failure, read.end) {
-        (Some(error), _) => Err(error.clone()),
-        (None, Some(end)) if !oversized => {
-            json::decode(&read.buffer[..end]).map_err(|error| Error::message(error.to_string()))
-        }
-        (None, _) => json::decode(&read.buffer).map_err(|error| Error::message(error.to_string())),
-    };
-    match (decoded, oversized) {
-        (Ok(value), false) => Ok(value),
-        (Ok(_), true) => Err(too_large(TYPED_RESPONSE_MAX_BYTES)),
-        (Err(error), false) => Err(error),
-        (Err(error), true) => {
-            let limit = too_large(TYPED_RESPONSE_MAX_BYTES);
-            Err(Error::wrap(format!("{error}\n{limit}"), vec![error, limit]))
-        }
+    if let Some(error) = &read.failure {
+        return Err(error.clone());
     }
+    if read.buffer.len() > TYPED_RESPONSE_MAX_BYTES {
+        return Err(too_large(TYPED_RESPONSE_MAX_BYTES));
+    }
+    let value = &read.buffer[..read.end.unwrap_or(read.buffer.len())];
+    json::decode(value).map_err(|error| Error::message(error.to_string()))
 }
 
 #[derive(Clone, Copy)]
@@ -559,16 +549,24 @@ pub(super) fn append_capped(payload: &mut Vec<u8>, chunk: &[u8], limit: usize) {
     payload.extend_from_slice(&chunk[..chunk.len().min(room)]);
 }
 
+pub(super) async fn read_capped(
+    body: &mut Body,
+    deadline: Instant,
+    limit: usize,
+) -> Result<Bytes, ReadError<Error>> {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    tokio::time::timeout_at(deadline, httputil::read_limited(body, limit))
+        .await
+        .unwrap_or_else(|_| Err(ReadError::Body(Error::sentinel(Sentinel::DeadlineExceeded))))
+}
+
 async fn read_strict(body: &mut Body, deadline: Instant) -> Result<Bytes, Error> {
-    let mut payload = Vec::new();
-    while payload.len() <= STRICT_RESPONSE_MAX_BYTES {
-        match bounded(deadline, body.next()).await {
-            Ok(Some(chunk)) => append_capped(&mut payload, &chunk, STRICT_RESPONSE_MAX_BYTES),
-            Ok(None) => return Ok(Bytes::from(payload)),
-            Err(error) => return Err(error.context("read body")),
-        }
-    }
-    Err(too_large(STRICT_RESPONSE_MAX_BYTES))
+    read_capped(body, deadline, STRICT_RESPONSE_MAX_BYTES)
+        .await
+        .map_err(|error| match error {
+            ReadError::TooLarge { .. } => too_large(STRICT_RESPONSE_MAX_BYTES),
+            ReadError::Body(error) => error.context("read body"),
+        })
 }
 
 #[derive(Deserialize)]
@@ -577,45 +575,48 @@ struct CodeDocument {
     code: String,
 }
 
-pub fn parse_http_error_code(payload: &[u8]) -> String {
-    let Ok(document) = json::decode::<CodeDocument>(payload) else {
-        return String::new();
-    };
+pub fn parse_http_error_code(payload: &[u8]) -> Option<String> {
+    let document = json::decode::<CodeDocument>(payload).ok()?;
     let code = document.code.trim();
     if code == AUTH_EPOCH_MISMATCH_CODE && code != document.code {
-        return String::new();
+        return None;
     }
     let valid = !code.is_empty()
         && code.len() <= ERROR_CODE_MAX
         && code
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
-    if valid {
-        code.to_owned()
-    } else {
-        String::new()
-    }
+    valid.then(|| code.to_owned())
 }
 
 pub fn truncate_error_body(payload: &[u8]) -> String {
     let cut = &payload[..payload.len().min(ERROR_BODY_MAX)];
+    let last = (cut.len().saturating_sub(3)..cut.len())
+        .rfind(|&index| cut[index] & 0xC0 != 0x80)
+        .unwrap_or(cut.len());
+    let cut = match std::str::from_utf8(&cut[last..]) {
+        Err(error) if error.error_len().is_none() => &cut[..last + error.valid_up_to()],
+        _ => cut,
+    };
     redact(&String::from_utf8_lossy(cut)).trim().to_owned()
 }
 
-pub async fn read_error_body(body: &mut Body, deadline: Instant) -> (Vec<u8>, bool) {
+pub enum ErrorBody {
+    Complete(Vec<u8>),
+    Partial(Vec<u8>),
+}
+
+pub async fn read_error_body(body: &mut Body, deadline: Instant) -> ErrorBody {
     let mut payload = Vec::new();
     while payload.len() <= ERROR_BODY_PARSE_MAX {
         match bounded(deadline, body.next()).await {
             Ok(Some(chunk)) => append_capped(&mut payload, &chunk, ERROR_BODY_PARSE_MAX),
-            Ok(None) => return (payload, true),
-            Err(_) => {
-                payload.truncate(ERROR_BODY_PARSE_MAX + 1);
-                return (payload, false);
-            }
+            Ok(None) => return ErrorBody::Complete(payload),
+            Err(_) => break,
         }
     }
     payload.truncate(ERROR_BODY_PARSE_MAX + 1);
-    (payload, false)
+    ErrorBody::Partial(payload)
 }
 
 pub async fn read_error_response(
@@ -624,16 +625,18 @@ pub async fn read_error_response(
     deadline: Instant,
 ) -> HttpError {
     let retry_after = retry_after_of(&incoming.headers);
-    let (payload, complete) = read_error_body(&mut incoming.body, deadline).await;
+    let (payload, code) = match read_error_body(&mut incoming.body, deadline).await {
+        ErrorBody::Complete(payload) => {
+            let code = parse_http_error_code(&payload);
+            (payload, code)
+        }
+        ErrorBody::Partial(payload) => (payload, None),
+    };
     HttpError {
         status: incoming.status,
         url: path.to_owned(),
         retry_after,
         body: truncate_error_body(&payload),
-        code: if complete {
-            parse_http_error_code(&payload)
-        } else {
-            String::new()
-        },
+        code,
     }
 }

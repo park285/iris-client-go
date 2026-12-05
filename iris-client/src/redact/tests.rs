@@ -37,3 +37,20 @@ fn header_redaction_stops_at_the_line_end() {
     assert_eq!(redact("signature=abc, other"), "signature=***, other");
     assert_eq!(redact("plain text"), "plain text");
 }
+
+#[test]
+fn an_empty_header_value_keeps_the_next_line_unless_it_is_folded() {
+    assert_eq!(
+        redact("authorization:\nerror: quota exceeded"),
+        "authorization:\nerror: quota exceeded"
+    );
+    assert_eq!(
+        redact("Cookie:  \r\nretry later\nX-API-Key: key-1"),
+        "Cookie:  \r\nretry later\nX-API-Key: ***"
+    );
+    assert_eq!(
+        redact("Authorization:\r\n  Bearer folded-secret\r\nnext"),
+        "Authorization:\r\n  ***\r\nnext"
+    );
+    assert_eq!(redact("x-iris-token:"), "x-iris-token:");
+}

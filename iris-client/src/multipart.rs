@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use aws_lc_rs::digest::{Context, SHA256};
 use bytes::Bytes;
-use ring::digest::{Context, SHA256};
 
 use crate::error::Error;
 use crate::hmac::hex;

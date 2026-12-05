@@ -63,9 +63,8 @@ pub(super) fn has_signature_headers(headers: &HeaderMap) -> bool {
     .any(|name| headers.get(name).is_some_and(|value| !value.is_empty()))
 }
 
-pub(super) fn first_value<'a>(headers: &'a HeaderMap, name: &HeaderName) -> &'a str {
-    headers
-        .get(name)
+pub(super) fn unique_value<'a>(headers: &'a HeaderMap, name: &HeaderName) -> &'a str {
+    single_value(headers, name)
         .and_then(header_text)
         .map_or("", str::trim)
 }
@@ -110,5 +109,5 @@ pub(super) fn request_target(uri: &Uri) -> &str {
 pub(super) fn request_authority<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<&'a str> {
     uri.authority()
         .map(Authority::as_str)
-        .or_else(|| headers.get(header::HOST).and_then(header_text))
+        .or_else(|| single_value(headers, &header::HOST).and_then(header_text))
 }

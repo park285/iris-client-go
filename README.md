@@ -121,9 +121,10 @@ iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "<iris-clien
 | `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `reply_retry`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard`, `transport_metrics` |
 | `iris.NewH3DialGuardForBaseURL` | `iris_client::BaseUrlDialGuard::new` |
 | `webhook.NewDurableHandler`, `webhook.DecodeMessage`, `webhook.MessageContext` | `iris_client::webhook::Handler::builder`, `decode_message`, `MessageContext` |
+| shared-go `kakaoformat.IsOpenChat` | `iris_client::webhook::is_open_chat(room_type, room_link_id)`. 방 링크 ID가 있거나 방 종류가 `O`·`o`로 시작하면 오픈채팅입니다. |
 | `webhooksign.SignRequest` | `iris_client::webhooksign::sign_request` |
 
-전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 ring 하나입니다. HTTP/1은 loopback `GET /health`·`/ready`
+전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 aws-lc-rs 하나이며 키 교환은 하이브리드 양자내성 `X25519MLKEM768`을 먼저 제안합니다. HTTP/1은 loopback `GET /health`·`/ready`
 probe 전용입니다. 인증 epoch 발견과 갱신, 429 재시도, client request ID 충돌과 재발급, 16 MiB 응답 한도,
 webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
 
@@ -146,6 +147,11 @@ Go SDK와 다른 점은 다음과 같습니다.
 - 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
 - webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
 - `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
+- `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
+- webhook 서명 헤더(`X-Iris-Timestamp`·`X-Iris-Nonce`·`X-Iris-Signature`·`X-Iris-Body-Sha256`)나 `Host`가 두 번 이상 오면 첫 값을 쓰지 않고 거부합니다.
+- `BaseUrlDialGuard`의 주소 갱신이 실패하면 TTL을 기다리지 않고 5초 뒤 다시 갱신합니다. 그동안은 이전 주소 집합을 그대로 씁니다.
+- 오류 로그의 헤더 값 가림은 값이 빈 헤더 뒤에서 다음 줄로 넘어가지 않습니다. 다음 줄이 공백·탭으로 시작하는 접힌 줄일 때만 값으로 봅니다.
+- HTTP/1 probe는 요청마다 새 연결을 엽니다. Go는 keep-alive 연결을 다시 씁니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
