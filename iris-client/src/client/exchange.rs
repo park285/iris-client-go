@@ -590,15 +590,21 @@ pub fn parse_http_error_code(payload: &[u8]) -> Option<String> {
 }
 
 pub fn truncate_error_body(payload: &[u8]) -> String {
-    let cut = &payload[..payload.len().min(ERROR_BODY_MAX)];
+    let kept = match payload.get(..ERROR_BODY_MAX) {
+        Some(cut) if payload.len() > ERROR_BODY_MAX => whole_characters(cut),
+        _ => payload,
+    };
+    redact(&String::from_utf8_lossy(kept)).trim().to_owned()
+}
+
+fn whole_characters(cut: &[u8]) -> &[u8] {
     let last = (cut.len().saturating_sub(3)..cut.len())
         .rfind(|&index| cut[index] & 0xC0 != 0x80)
         .unwrap_or(cut.len());
-    let cut = match std::str::from_utf8(&cut[last..]) {
+    match std::str::from_utf8(&cut[last..]) {
         Err(error) if error.error_len().is_none() => &cut[..last + error.valid_up_to()],
         _ => cut,
-    };
-    redact(&String::from_utf8_lossy(cut)).trim().to_owned()
+    }
 }
 
 pub enum ErrorBody {

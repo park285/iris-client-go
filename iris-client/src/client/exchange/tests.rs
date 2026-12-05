@@ -75,6 +75,11 @@ fn error_body_cuts_before_a_split_character() {
 }
 
 #[test]
+fn an_uncut_body_keeps_its_trailing_incomplete_sequence_lossily() {
+    assert_eq!(truncate_error_body(b"bad \xed\x95"), "bad \u{fffd}");
+}
+
+#[test]
 fn a_cut_after_an_invalid_byte_still_drops_the_split_character() {
     let mut body = b"bad \xff ".to_vec();
     body.resize(510, b'x');
