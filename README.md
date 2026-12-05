@@ -139,19 +139,23 @@ Go SDK와 다른 점은 다음과 같습니다.
 
 - 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
 - `ReplyFile`은 메모리의 `Bytes`를 보냅니다.
-- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`와
-  `search_nickname_history_exact`의 `limit`이 그렇고, `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
-  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다.
+- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`,
+  `search_nickname_history_exact`의 `limit`, `QueryMemberStatsRequest`의 `limit`·`min_messages`, `QueryRecentMessagesRequest`의 `limit`(모두 `Option<NonZeroU32>`)이 그렇고,
+  `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
+  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다. `send_multiple_images`는 이미지를 `&[Bytes]`로 빌립니다.
 - 서명 시각을 구할 때 시스템 시계가 Unix epoch보다 앞서면 0으로 서명하지 않고 오류를 돌려줍니다.
 - webhook 수락기(admitter)가 오류를 내거나 시간을 넘기면 503과 함께 `tracing` 경고를 남깁니다.
 - 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
 - webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
 - `HttpError`에는 공개 생성자가 없고, `TransportMetrics`는 모든 메서드를 구현해야 합니다.
 - `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
+- `Error`·`HttpError`·`TransportError`는 `std::error::Error`이며, `source()`는 분류 표지를 건너뛰고 원인을 따라가 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와
+  JSON `serde_json::Error`까지 닿습니다. `HttpError`의 표시·`Debug`는 Go처럼 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).
 - webhook 서명 헤더(`X-Iris-Timestamp`·`X-Iris-Nonce`·`X-Iris-Signature`·`X-Iris-Body-Sha256`)나 `Host`가 두 번 이상 오면 첫 값을 쓰지 않고 거부합니다.
+  HTTP/2 이상 요청은 `:authority`와 `Host`가 같은 authority를 가리켜야 하고, HTTP/1.1 절대 형식 요청은 요청 URI의 authority로 서명을 확인합니다.
 - `BaseUrlDialGuard`의 주소 갱신이 실패하면 TTL을 기다리지 않고 5초 뒤 다시 갱신합니다. 그동안은 이전 주소 집합을 그대로 씁니다.
 - 오류 로그의 헤더 값 가림은 값이 빈 헤더 뒤에서 다음 줄로 넘어가지 않습니다. 다음 줄이 공백·탭으로 시작하는 접힌 줄일 때만 값으로 봅니다.
-- HTTP/1 probe는 요청마다 새 연결을 엽니다. Go는 keep-alive 연결을 다시 씁니다.
+- HTTP/1 probe는 요청마다 새 연결을 열고 `Connection: close`를 보냅니다. Go는 keep-alive 연결을 다시 씁니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
@@ -260,7 +264,9 @@ KakaoTalk 계정이 그 방에 없어(참여한 적 없음, 나감, 내보내짐
 
 `clientRequestId` 없는 reply의 transport 오류는 결과 불명이지만 같은 요청을 다시 보내면 부수효과가
 중복될 수 있어 `ErrRetryable`이 아닙니다. 응답 상한 초과(`iris.ErrResponseTooLarge`)도 `ErrRetryable`이
-아닙니다.
+아닙니다. 2xx 헤더를 받은 뒤 본문 수신이 끊기거나 시간을 넘기면 GET·조회 POST·`FetchMediaChunk`도
+`ErrTransport`(`Idempotent`)로 돌려주며, 받은 본문이 JSON 형식에 맞지 않는 응답은 재시도해도 같으므로 `ErrTransport`가 아닌 영구 오류입니다.
+`HTTPError`와 요청 오류 메시지는 요청 대상의 쿼리를 지우고 경로만 남깁니다.
 
 `iris.ClassifyReplyStatus(state)`는 wire 상태만 분류하는 순수 함수입니다. 입력을 trim하거나
 대소문자·과거 별칭을 정규화하지 않습니다.
