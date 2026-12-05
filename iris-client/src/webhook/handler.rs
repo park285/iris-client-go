@@ -17,8 +17,8 @@ use super::content_type;
 use super::lifecycle::Lifecycle;
 use super::message::{Message, ParseFailure, WebhookRequest, build_message, parse_request};
 use super::verify::{
-    SignatureVersion, has_signature_headers, message_id_header, request_authority, request_target,
-    signature_version, timestamp_within_replay_window, unique_value,
+    SignatureVersion, has_signature_headers, header_text, message_id_header, request_authority,
+    request_target, signature_version, timestamp_within_replay_window, unique_value,
 };
 use crate::error::Error;
 use crate::hmac::{
@@ -251,7 +251,8 @@ fn is_json_request(parts: &Parts) -> bool {
     parts
         .headers
         .get(header::CONTENT_TYPE)
-        .is_some_and(|value| content_type::is_json(&String::from_utf8_lossy(value.as_bytes())))
+        .and_then(header_text)
+        .is_some_and(content_type::is_json)
 }
 
 impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {

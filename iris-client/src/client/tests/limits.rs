@@ -222,6 +222,46 @@ async fn a_refused_redirect_does_not_echo_credentials() {
 }
 
 #[tokio::test]
+async fn a_non_ascii_redirect_is_refused_with_its_origin() {
+    let attacker = serve(|_| async { Reply::json(200, ACCEPTED) }).await;
+    let target = attacker.url();
+    let location = format!("{target}/r\u{e9}ply");
+    let origin = constant(move || Reply::text(307, "").header(LOCATION, &location)).await;
+    let error = origin
+        .client()
+        .send_message("room-a", "hello", &SendOptions::default())
+        .await
+        .expect_err("redirect refused");
+    assert!(
+        error.is_transport() && error.http_error().is_none(),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains(&format!("to {target:?}")),
+        "{error}"
+    );
+    assert_eq!(attacker.requests().len(), 0);
+}
+
+#[tokio::test]
+async fn a_scheme_relative_redirect_names_the_target_origin() {
+    let attacker = serve(|_| async { Reply::json(200, ACCEPTED) }).await;
+    let target = attacker.url();
+    let location = format!("{}/reply", target.trim_start_matches("http:"));
+    let origin = constant(move || Reply::text(307, "").header(LOCATION, &location)).await;
+    let error = origin
+        .client()
+        .send_message("room-a", "hello", &SendOptions::default())
+        .await
+        .expect_err("redirect refused");
+    assert!(error.is_transport(), "{error}");
+    assert!(
+        error.to_string().contains(&format!("to {target:?}")),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn ping_drains_a_large_ready_body() {
     let server = serve(|_| async { Reply::text(200, vec![b'x'; LIMIT]) }).await;
     server.client().ping().await.expect("ready");

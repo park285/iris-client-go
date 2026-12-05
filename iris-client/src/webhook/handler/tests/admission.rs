@@ -195,6 +195,21 @@ async fn event_and_observer_payloads_are_preserved() {
 }
 
 #[tokio::test]
+async fn a_non_utf8_content_type_is_unsupported_media() {
+    let fixture = Fixture::new();
+    let mut request = signed(VALID_BODY, VALID_ID, "n-non-utf8-type");
+    request.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_bytes(b"application/json; a=\"\xff\"; a=\"\xfe\"").expect("value"),
+    );
+    assert_eq!(
+        fixture.status(request).await,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    assert_eq!(fixture.admission_count(), 0);
+}
+
+#[tokio::test]
 async fn unsupported_media_and_malformed_body_skip_admission() {
     let fixture = Fixture::new();
     let request = with_header(

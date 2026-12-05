@@ -400,7 +400,11 @@ pub fn parse(raw: &str) -> Result<BaseEndpoint, String> {
     let normalized = trimmed.trim_end_matches('/');
     let url = parse_request_uri(normalized)
         .map_err(|_| "normalized base endpoint is malformed".to_owned())?;
-    Ok(BaseEndpoint::from_url(&url))
+    let base = BaseEndpoint::from_url(&url);
+    base.url
+        .parse::<http::Uri>()
+        .map_err(|error| format!("base endpoint is not a request URI: {error}"))?;
+    Ok(base)
 }
 
 fn validate(url: &GoUrl) -> Result<(), String> {
