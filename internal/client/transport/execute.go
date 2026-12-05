@@ -36,6 +36,7 @@ func drainBounded(body io.Reader, limit int64) {
 
 type bodyReadFailure struct {
 	io.Reader
+
 	err error
 }
 
@@ -59,8 +60,9 @@ func (c *APIClient) do(req *http.Request, op, path, errURL string, idempotent bo
 			return resp, nil
 		}
 
-		responseErr := readErrorResponse(path, resp)
 		route := redactedURLForError(path)
+
+		responseErr := readErrorResponse(path, resp)
 		if closeErr := resp.Body.Close(); closeErr != nil {
 			return nil, &stopReplyRetryError{cause: fmt.Errorf("%s %s: %w; close response body: %w", op, route, responseErr, closeErr)}
 		}

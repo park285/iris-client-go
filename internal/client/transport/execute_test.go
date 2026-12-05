@@ -40,10 +40,7 @@ func successBodyClient(t *testing.T, status int, body func() io.Reader) *APIClie
 
 		readEpochRequestBody(t, req)
 
-		response := epochResponse(status, "")
-		response.Body = io.NopCloser(body())
-
-		return response, nil
+		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(body())}, nil
 	}))
 }
 
@@ -58,8 +55,8 @@ func TestInterruptedSuccessBodiesAreRetryableTransportErrors(t *testing.T) {
 	_, mediaErr := client.FetchMediaChunk(t.Context(), validMediaChunkRequest())
 
 	for name, err := range map[string]error{"get rooms": roomsErr, "media chunk": mediaErr} {
-		var transportErr *TransportError
-		if !errors.As(err, &transportErr) || !transportErr.Idempotent || !errors.Is(err, ErrRetryable) {
+		transportErr, ok := errors.AsType[*TransportError](err)
+		if !ok || !transportErr.Idempotent || !errors.Is(err, ErrRetryable) {
 			t.Fatalf("%s: interrupted body must be a retryable transport error: %v", name, err)
 		}
 	}
