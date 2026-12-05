@@ -20,9 +20,9 @@ http-body-util = "0.1.5"
 httpdate = "1.0.3"
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
-httputil = { git = "https://github.com/park285/shared-rs.git", rev = "10414337c9d4c055dafecd99784e992f82a0ef89" }
-iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "10414337c9d4c055dafecd99784e992f82a0ef89" }
-jsonv = { git = "https://github.com/park285/shared-rs.git", rev = "10414337c9d4c055dafecd99784e992f82a0ef89" }
+httputil = { git = "https://github.com/park285/shared-rs.git", rev = "a7778bc2b6a333f9d923c1fac72324c2d66713de" }
+iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "a7778bc2b6a333f9d923c1fac72324c2d66713de" }
+jsonv = { git = "https://github.com/park285/shared-rs.git", rev = "a7778bc2b6a333f9d923c1fac72324c2d66713de" }
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
