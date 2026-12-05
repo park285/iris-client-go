@@ -204,6 +204,28 @@ fn stop_marks_retry_boundary_without_changing_classification() {
 }
 
 #[test]
+fn source_skips_the_retry_boundary_marker() {
+    let error = http(429, None)
+        .context("fetch")
+        .stop()
+        .context("post /reply");
+    let chain: Vec<String> =
+        std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
+            error.source()
+        })
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        chain,
+        [
+            "post /reply: fetch: iris /reply returned 429",
+            "fetch: iris /reply returned 429",
+            "iris /reply returned 429",
+        ]
+    );
+}
+
+#[test]
 fn source_skips_classification_markers_to_reach_the_cause() {
     let cause = http(503, None).context("fetch epoch");
     let error = Error::not_sent("fetch epoch", vec![cause]).context("send reply");
