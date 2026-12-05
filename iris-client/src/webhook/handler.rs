@@ -215,6 +215,7 @@ enum Outcome {
     Accept,
     Reject,
     Unavailable,
+    Closed,
 }
 
 fn error_chain<'a>(
@@ -336,6 +337,10 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
             match self.authorize_body(parts, &signed, &body).await {
                 Outcome::Accept => return Ok(body),
                 Outcome::Unavailable => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                Outcome::Closed => {
+                    self.metrics.observe_enqueue_failure();
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
                 Outcome::Reject => {}
             }
         }
@@ -421,6 +426,9 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         self.diagnostics
             .v3_validated
             .fetch_add(1, Ordering::Relaxed);
+        if self.lifecycle.is_closed() {
+            return Outcome::Closed;
+        }
         self.check_nonce(parts.method.as_str(), signed).await
     }
 
