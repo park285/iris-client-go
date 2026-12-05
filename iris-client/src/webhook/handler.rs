@@ -248,13 +248,10 @@ fn status_for_body_error<E: Into<BoxError>>(error: ReadError<E>) -> StatusCode {
 }
 
 fn is_json_request(parts: &Parts) -> bool {
-    let value = parts
+    parts
         .headers
         .get(header::CONTENT_TYPE)
-        .map_or_else(String::new, |value| {
-            String::from_utf8_lossy(value.as_bytes()).into_owned()
-        });
-    content_type::is_json(&value)
+        .is_some_and(|value| content_type::is_json(&String::from_utf8_lossy(value.as_bytes())))
 }
 
 impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
