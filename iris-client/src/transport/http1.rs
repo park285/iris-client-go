@@ -15,6 +15,7 @@ use hyper::body::Incoming as HyperBody;
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
+use super::h3::join_host_port;
 use super::{Body, Driver, FramePoll, Incoming, Outgoing, spawn_driver, transport_failure};
 use crate::endpoint::BaseEndpoint;
 use crate::error::Error;
@@ -89,13 +90,14 @@ fn port_of(base: &BaseEndpoint) -> Result<u16, Error> {
 impl Http1Transport {
     async fn connect(base: &BaseEndpoint) -> Result<TcpStream, Error> {
         let port = port_of(base)?;
-        let address = iris_h3::resolve(base.hostname(), port, base.host().starts_with('['))
+        let addresses = iris_h3::resolve(base.hostname(), port, base.host().starts_with('['))
             .await
             .map_err(transport_failure)?;
-        tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(address))
+        let target = join_host_port(base.hostname(), port);
+        tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(addresses.as_slice()))
             .await
-            .map_err(|_| Error::message(format!("dial tcp {address}: i/o timeout")))?
-            .map_err(|error| Error::caused(format!("dial tcp {address}: {error}"), error))
+            .map_err(|_| Error::message(format!("dial tcp {target}: i/o timeout")))?
+            .map_err(|error| Error::caused(format!("dial tcp {target}: {error}"), error))
     }
 
     pub(crate) async fn send(

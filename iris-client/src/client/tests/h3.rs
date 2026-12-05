@@ -1,5 +1,5 @@
 use std::future::ready;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -207,7 +207,13 @@ async fn guard_denial_is_not_sent_and_not_retried() {
     );
     assert!(error.to_string().contains("blocked"), "{error}");
     assert!(!error.is_transport() && !error.is_retryable(), "{error}");
-    assert_eq!(guard.seen().len(), 1);
+    let candidates: Vec<IpAddr> = iris_h3::resolve("localhost", 443, false)
+        .await
+        .expect("localhost")
+        .iter()
+        .map(SocketAddr::ip)
+        .collect();
+    assert_eq!(guard.seen(), candidates);
 }
 
 #[tokio::test]

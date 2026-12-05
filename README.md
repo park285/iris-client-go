@@ -158,6 +158,16 @@ Go SDK와 다른 점은 다음과 같습니다.
 - HTTP/1 probe는 요청마다 새 연결을 열고 `Connection: close`를 보냅니다. Go는 keep-alive 연결을 다시 씁니다.
 - GET·`fetch_media_chunk` 응답 본문이 이미 JSON 문법에 어긋난 뒤에 끊겨도 값의 끝을 찾기 전에 끊기면 결과 불명 `TransportError`로 봅니다.
   Go는 문법 오류에서 읽기를 멈추므로 같은 응답을 영구 오류로 돌려줍니다. 두 경우 모두 멱등 요청이라 재시도에 부수효과는 없습니다.
+- H3 연결은 이름 조회 결과에서 IPv4부터 IPv4·IPv6를 번갈아 최대 4개 주소를 시도합니다(`iris_h3::candidates`). 앞 주소가 그 주소 때문에
+  실패하면(dial guard 거부, 로컬 소켓 실패, QUIC handshake 시간 초과) 바로, 250 ms 안에 연결되지 않으면 그때 다음 주소를 시작하고,
+  먼저 연결된 하나로 요청을 한 번 보냅니다. 상대가 응답한 실패(인증서·ALPN·QUIC 연결 오류)는 다른 주소를 시도하지 않습니다.
+  시도 전체는 handshake 기한 10초 안이고, 모든 주소가 주소 때문에 실패하면 가장 앞 주소의 오류로 분류합니다. Go(quic-go)는 주소 하나만 골라 시도합니다.
+- H3 handshake 기한 10초는 이름 조회와 dial guard 확인까지 덮습니다. Go에는 이 안쪽 기한이 없고 호출 `context`만 걸립니다. 어느 쪽이든
+  dial 도중 기한이 지나면 그 HTTP 요청은 `ErrNotSent`가 아닌 결과 불명 전송 오류(`is_transport()`)입니다. Go도 guard 확인 중 `context` 기한이
+  지나면 guard 오류 대신 `context deadline exceeded` 전송 오류를 돌려줍니다. guard 경로에서 `ErrNotSent`가 되는 것은 기한 전에 끝난 이름 조회
+  실패와 guard 거부입니다.
+- HTTP/1 probe는 같은 후보를 3초 dial 기한 하나 안에서 차례로 시도합니다. 앞 주소가 응답하지 않으면 그 주소가 기한을 모두 써서 다음 주소를
+  시도하지 못하고, 오류는 마지막으로 시도한 주소의 것입니다. Go `net.Dialer`는 기한을 주소별로 나누고 주소 패밀리 사이에 300 ms 뒤 대체 연결을 시작합니다.
 
 `make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
 실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
