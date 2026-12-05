@@ -269,6 +269,35 @@ func TestHTTP3ClientPingsLocalServer(t *testing.T) {
 	}
 }
 
+func TestHTTP3ReplyAfterCloseFailsWithoutRetrying(t *testing.T) {
+	t.Parallel()
+
+	server := startLocalHTTP3Server(t)
+	metrics := newRecordingTransportMetrics()
+	client := mustNewAPIClient(
+		"https://localhost:"+strconv.Itoa(server.port),
+		"token",
+		WithTransport("h3"),
+		WithH3CACertFile(server.certFile),
+		WithH3ServerName("localhost"),
+		WithReplyRetry(3),
+		WithTransportMetrics(metrics),
+	)
+
+	if err := client.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	_, err := client.SendMessageAccepted(t.Context(), "room-a", "hello", WithClientRequestID("closed-client-reply"))
+	if !errors.Is(err, ErrTransport) || errors.Is(err, ErrNotSent) {
+		t.Fatalf("SendMessageAccepted() error = %v, want transport error with unknown outcome", err)
+	}
+
+	if pending := len(metrics.events); pending != 0 {
+		t.Fatalf("reply retries after close = %d, want 0", pending)
+	}
+}
+
 func writeLocalhostHTTP3Cert(t *testing.T) (string, string) {
 	t.Helper()
 

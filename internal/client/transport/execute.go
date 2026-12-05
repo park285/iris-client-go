@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quic-go/quic-go/http3"
+
 	"github.com/park285/iris-client-go/v6/internal/irishmac"
 )
 
@@ -63,7 +65,12 @@ func (c *APIClient) do(req *http.Request, op, path, errURL string, idempotent bo
 	for {
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, &TransportError{Op: op, URL: errURL, Err: withoutQuery(err), Idempotent: idempotent}
+			transportErr := &TransportError{Op: op, URL: errURL, Err: withoutQuery(err), Idempotent: idempotent}
+			if errors.Is(err, http3.ErrTransportClosed) {
+				return nil, &stopReplyRetryError{cause: transportErr}
+			}
+
+			return nil, transportErr
 		}
 
 		if isSuccessfulHTTPStatus(resp.StatusCode) {
