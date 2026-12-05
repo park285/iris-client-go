@@ -105,6 +105,23 @@ async fn invalid_options_are_rejected_before_transport() {
             .await
             .is_err()
     );
+    let typed = SendOptions {
+        image_content_type: Some("image/png".to_owned()),
+        ..SendOptions::default()
+    };
+    for error in [
+        client.send_message("room-a", "hello", &typed).await.err(),
+        client
+            .send_rich_text("room-a", "**hi**", &typed)
+            .await
+            .err(),
+    ] {
+        let error = error.expect("text replies reject image_content_type");
+        assert!(
+            chain_text(&error).contains("image_content_type is supported only for send_image"),
+            "{error}"
+        );
+    }
     assert_eq!(server.requests().len(), 0);
 }
 
