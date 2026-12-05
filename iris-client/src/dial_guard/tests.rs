@@ -305,6 +305,18 @@ async fn invalid_base_urls_are_rejected() {
     }
 }
 
+#[tokio::test]
+async fn unbounded_durations_do_not_overflow_the_clock() {
+    let script = Script::new([Answer::Ips(vec![ip(40)])]);
+    let options = DialGuardOptions {
+        ttl: Duration::MAX,
+        resolve_timeout: Duration::MAX,
+    };
+    let guard = guard_with(BASE, &script, options).await.expect("guard");
+    guard.allow(ip(40)).await.expect("allowed");
+    guard.allow(ip(41)).await.expect_err("denied");
+}
+
 #[tokio::test(start_paused = true)]
 async fn initial_resolve_is_bounded_by_the_resolve_timeout() {
     let script = Script::new([Answer::Hang]);

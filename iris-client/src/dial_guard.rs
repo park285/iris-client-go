@@ -14,6 +14,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::client::LONGEST_WAIT;
 use crate::endpoint;
 use crate::error::Error;
 use crate::transport::{DialGuard, GuardError, GuardFuture};
@@ -111,7 +112,13 @@ impl BaseUrlDialGuard {
         resolver: Arc<dyn Resolve>,
     ) -> Result<Self, Error> {
         let host = guard_host(base_url).map_err(|error| error.context("parse base URL host"))?;
-        let positive = |value: Duration, fallback| if value.is_zero() { fallback } else { value };
+        let positive = |value: Duration, fallback| {
+            if value.is_zero() {
+                fallback
+            } else {
+                value.min(LONGEST_WAIT)
+            }
+        };
         let state = Arc::new(State {
             host,
             ttl: positive(options.ttl, DEFAULT_TTL),
