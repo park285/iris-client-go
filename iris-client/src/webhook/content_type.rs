@@ -2,6 +2,8 @@
 mod tests;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 const TSPECIALS: &str = "()<>@,;:\\\"/[]?=";
 const CONTENT_TYPE_JSON: &str = "application/json";
@@ -68,17 +70,8 @@ fn consume_parameter(value: &str) -> Option<Parameter<'_>> {
     Some(Parameter { name, value, rest })
 }
 
-fn conflicts(mut earlier: &str, parameter: &Parameter<'_>) -> bool {
-    while let Some(seen) = consume_parameter(earlier) {
-        if seen.name.eq_ignore_ascii_case(parameter.name) && seen.value != parameter.value {
-            return true;
-        }
-        earlier = seen.rest;
-    }
-    false
-}
-
 fn valid_parameters(parameters: &str) -> bool {
+    let mut seen: HashMap<String, Cow<'_, str>> = HashMap::new();
     let mut rest = parameters;
     loop {
         rest = rest.trim_start();
@@ -88,8 +81,12 @@ fn valid_parameters(parameters: &str) -> bool {
         let Some(parameter) = consume_parameter(rest) else {
             return rest.trim() == ";";
         };
-        if conflicts(&parameters[..parameters.len() - rest.len()], &parameter) {
-            return false;
+        match seen.entry(parameter.name.to_ascii_lowercase()) {
+            Entry::Occupied(earlier) if *earlier.get() != parameter.value => return false,
+            Entry::Occupied(_) => {}
+            Entry::Vacant(slot) => {
+                slot.insert(parameter.value);
+            }
         }
         rest = parameter.rest;
     }

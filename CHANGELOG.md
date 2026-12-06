@@ -7,6 +7,8 @@ release 섹션은 최신 순으로 배치합니다. 이 문서는 `미출시`와
 
 ## 미출시
 
+- **webhook Content-Type 매개변수 검사를 선형으로(Rust):** 매개변수마다 앞의 매개변수를 처음부터 다시 읽어, 서명이 맞는 요청의 Content-Type에 매개변수 2만 개(약 160 KB)를 넣으면 검사 한 번에 디버그 빌드에서 311초가 걸렸습니다. 이제 이름별로 처음 나온 값만 기억해 한 번에 검사하고, 같은 요청이 0.14초 안에 끝납니다. 받아들이고 거절하는 값은 Go `mime.ParseMediaType`과 같게 그대로입니다. Fallback delta: 없음.
+- **shared-rs `fe84b26`로 상향(Rust):** `iris_h3` 클라이언트가 응답 헤더를 64 KiB까지만 받는 shared-rs #14를 반영했습니다. iris-client를 쓰는 Rust 소비자는 shared-rs 크레이트를 같은 `fe84b26`으로 고정해야 합니다. 공개 Go API는 바뀌지 않습니다. Fallback delta: 없음.
 - **텍스트 답장의 `image_content_type` 거절(Rust):** `send_message`·`send_rich_text`가 `SendOptions::image_content_type`을 조용히 무시하던 것을 `send_file`·`send_multiple_images`처럼 전송 전에 거절합니다. 오류 문구는 Go 메서드 이름 대신 `iris: image_content_type is supported only for send_image`를 씁니다. Go SDK는 바뀌지 않습니다. Fallback delta: 없음.
 - **닫은 webhook 처리기의 nonce 기록 생략(Rust):** `close()`·`close_within()` 뒤에 들어온 서명 요청은 서명을 확인한 직후 503으로 끝나, nonce 저장소에 쓰지 않고 본문 JSON도 해석하지 않습니다. 이전에는 nonce를 기록하고 해석까지 마친 뒤 503을 돌려줘, ChatBotGo에서는 닫는 중에 상태 DB 쓰기가 한 번 더 일어났습니다. 서명이 틀린 요청은 지금처럼 401이고, 지표는 이전처럼 enqueue 실패로 셉니다. 공개 Go API는 바뀌지 않습니다. Fallback delta: 없음.
 - **shared-rs `49a47dd`로 상향(Rust):** `httputil`·`iris-h3`·`jsonv`를 오류 표시 규칙을 적용한 shared-rs `49a47dd`로 올렸습니다. `iris_h3`·`httputil` 오류의 `Display`는 자기 층 문맥만 쓰고 원인은 `source()`로만 이어지므로, 원인 문구까지 남겨야 하는 소비자는 `source()` 사슬을 따라 렌더링합니다. iris-client를 쓰는 Rust 소비자는 shared-rs 크레이트를 같은 `49a47dd`로 고정해야 합니다. 공개 Go API는 바뀌지 않습니다. Fallback delta: 없음.
