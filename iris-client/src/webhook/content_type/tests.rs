@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use super::is_json;
 
 #[test]
@@ -39,4 +41,21 @@ fn json_media_type_follows_go_mime_parsing() {
     for value in rejected {
         assert!(!is_json(value), "{value:?}");
     }
+}
+
+#[test]
+fn many_parameters_are_checked_in_linear_time() {
+    let mut value = String::from("application/json");
+    for index in 0..20_000 {
+        write!(value, "; p{index}=v").expect("write to string");
+    }
+    let started = std::time::Instant::now();
+    assert!(is_json(&value));
+    value.push_str("; P0=w");
+    assert!(!is_json(&value));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
 }
