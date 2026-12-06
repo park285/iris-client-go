@@ -28,7 +28,7 @@ func TestPostWithRetryContextDeadlineDuringBackoffStaysTransportError(t *testing
 
 	client := mustNewAPIClient("http://localhost", "", withRoundTripper(rt), WithReplyRetry(3))
 
-	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotgo:log-42:reply-v1"))
+	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotrs:log-42:reply-v1"))
 	if err == nil {
 		t.Fatal("SendMessageAccepted() error = nil, want a transport error")
 	}
@@ -100,7 +100,7 @@ func TestPostWithRetryContextCancelDuringBackoffStaysTransportError(t *testing.T
 
 	client := mustNewAPIClient("http://localhost", "", withRoundTripper(rt), WithReplyRetry(3))
 
-	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotgo:log-42:reply-v1"))
+	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotrs:log-42:reply-v1"))
 	if !errors.Is(err, ErrTransport) {
 		t.Fatalf("error = %v, want ErrTransport", err)
 	}
@@ -126,7 +126,7 @@ func TestPostWithRetryContextDeadlineAfterHTTPErrorStaysBareContextError(t *test
 
 	defer cancel()
 
-	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotgo:log-42:reply-v1"))
+	_, err := client.SendMessageAccepted(ctx, testRoom, "msg", WithClientRequestID("chatbotrs:log-42:reply-v1"))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 	}

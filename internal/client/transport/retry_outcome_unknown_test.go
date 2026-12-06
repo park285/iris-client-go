@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const retryOutcomeClientRequestID = "chatbotgo:log-42:reply-v1"
+const retryOutcomeClientRequestID = "chatbotrs:log-42:reply-v1"
 
 type stubResponse struct {
 	status int

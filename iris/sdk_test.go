@@ -130,7 +130,7 @@ func TestFacadeH3DialGuardDenialIsNotSentAndNotRetried(t *testing.T) {
 
 	testsupport.CloseOnCleanup(t, "client.Close", client.Close)
 
-	_, err = client.SendMessageAccepted(t.Context(), "room", "msg", iris.WithClientRequestID("chatbotgo:log-42:reply-v1"))
+	_, err = client.SendMessageAccepted(t.Context(), "room", "msg", iris.WithClientRequestID("chatbotrs:log-42:reply-v1"))
 	if !errors.Is(err, iris.ErrNotSent) || !errors.Is(err, blocked) {
 		t.Fatalf("SendMessageAccepted() error = %v, want ErrNotSent wrapping %v", err, blocked)
 	}

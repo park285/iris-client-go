@@ -18,7 +18,7 @@ func TestValidateSendOptionsNormalizesThreadAndClientRequestID(t *testing.T) {
 	t.Parallel()
 
 	threadID := " 12345 "
-	clientRequestID := " chatbotgo:log-42:reply-v1 "
+	clientRequestID := " chatbotrs:log-42:reply-v1 "
 
 	if err := validateSendOptions(sendOptions{ThreadID: &threadID, ClientRequestID: &clientRequestID}); err != nil {
 		t.Fatalf("validateSendOptions() error = %v, want nil", err)

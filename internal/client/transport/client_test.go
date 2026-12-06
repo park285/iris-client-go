@@ -86,12 +86,12 @@ func TestAPIClientSendMessageIncludesClientRequestID(t *testing.T) {
 	defer server.Close()
 
 	client := mustNewAPIClient(server.URL, "", WithTransport(TransportHTTP1))
-	if err := sendMessage(t.Context(), client, testRoomA, "hello", WithClientRequestID("chatbotgo:log-42:reply-v1")); err != nil {
+	if err := sendMessage(t.Context(), client, testRoomA, "hello", WithClientRequestID("chatbotrs:log-42:reply-v1")); err != nil {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
 
-	if got.ClientRequestID == nil || *got.ClientRequestID != "chatbotgo:log-42:reply-v1" {
-		t.Fatalf("ClientRequestID = %v, want chatbotgo:log-42:reply-v1", got.ClientRequestID)
+	if got.ClientRequestID == nil || *got.ClientRequestID != "chatbotrs:log-42:reply-v1" {
+		t.Fatalf("ClientRequestID = %v, want chatbotrs:log-42:reply-v1", got.ClientRequestID)
 	}
 }
 
@@ -223,7 +223,7 @@ func TestAPIClientSendImage(t *testing.T) {
 	imgBytes := []byte{0x89, 0x50, 0x4E, 0x47}
 	client := mustNewAPIClient(server.URL, "", WithTransport(TransportHTTP1))
 
-	resp, err := client.SendImage(t.Context(), "room-b", imgBytes, WithClientRequestID("chatbotgo:log-42:image-v1"))
+	resp, err := client.SendImage(t.Context(), "room-b", imgBytes, WithClientRequestID("chatbotrs:log-42:image-v1"))
 	if err != nil {
 		t.Fatalf("SendImage() error = %v", err)
 	}
@@ -236,8 +236,8 @@ func TestAPIClientSendImage(t *testing.T) {
 		t.Fatalf("unexpected metadata: %+v", gotMetadata)
 	}
 
-	if gotMetadata.ClientRequestID == nil || *gotMetadata.ClientRequestID != "chatbotgo:log-42:image-v1" {
-		t.Fatalf("ClientRequestID = %v, want chatbotgo:log-42:image-v1", gotMetadata.ClientRequestID)
+	if gotMetadata.ClientRequestID == nil || *gotMetadata.ClientRequestID != "chatbotrs:log-42:image-v1" {
+		t.Fatalf("ClientRequestID = %v, want chatbotrs:log-42:image-v1", gotMetadata.ClientRequestID)
 	}
 
 	if !bytes.Equal(gotImageData, imgBytes) {
@@ -636,7 +636,7 @@ func TestPostJSONTransportErrorRetriesOnlyWithClientRequestID(t *testing.T) {
 	})
 
 	client := mustNewAPIClient("http://localhost", "", withRoundTripper(rt), WithReplyRetry(2))
-	if _, err := client.SendMessageAccepted(t.Context(), testRoom, "msg", WithClientRequestID("chatbotgo:log-42:reply-v1")); err != nil {
+	if _, err := client.SendMessageAccepted(t.Context(), testRoom, "msg", WithClientRequestID("chatbotrs:log-42:reply-v1")); err != nil {
 		t.Fatalf("SendMessageAccepted() error = %v", err)
 	}
 
@@ -658,7 +658,7 @@ func TestPostJSONH3EgressDeniedDoesNotRetryWithClientRequestID(t *testing.T) {
 
 	testsupport.CloseOnCleanup(t, "client.Close", client.Close)
 
-	_, err := client.SendMessageAccepted(t.Context(), testRoom, "msg", WithClientRequestID("chatbotgo:log-42:reply-v1"))
+	_, err := client.SendMessageAccepted(t.Context(), testRoom, "msg", WithClientRequestID("chatbotrs:log-42:reply-v1"))
 	if err == nil {
 		t.Fatal("SendMessageAccepted() error = nil, want H3 egress deny")
 	}
@@ -1142,7 +1142,7 @@ func TestAPIClientSendRichTextPostsRichTextReply(t *testing.T) {
 
 	result, err := client.SendRichText(t.Context(), testRoomA, "**굵게** ||스포일러||",
 		WithThreadID("12345"),
-		WithClientRequestID("chatbotgo:log-42:richtext-v1"),
+		WithClientRequestID("chatbotrs:log-42:richtext-v1"),
 		WithMention(common.ReplyMention{UserID: mentionID, Nickname: testSenderName}))
 	if err != nil {
 		t.Fatalf("SendRichText() error = %v", err)
@@ -1154,7 +1154,7 @@ func TestAPIClientSendRichTextPostsRichTextReply(t *testing.T) {
 
 	want := richTextBody{
 		Type: "richtext", Room: testRoomA, Data: "**굵게** ||스포일러||",
-		ThreadID: "12345", ClientRequestID: "chatbotgo:log-42:richtext-v1",
+		ThreadID: "12345", ClientRequestID: "chatbotrs:log-42:richtext-v1",
 	}
 
 	if len(got.Mentions) != 1 || got.Mentions[0].UserID != mentionID {

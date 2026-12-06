@@ -27,33 +27,33 @@ func TestReplyReissueSuffix(t *testing.T) {
 }
 
 func TestReissuedClientRequestID(t *testing.T) {
-	got, err := ReissuedClientRequestID("chatbotgo:abc123", 1)
+	got, err := ReissuedClientRequestID("chatbotrs:abc123", 1)
 	if err != nil {
 		t.Fatalf("ReissuedClientRequestID() error = %v", err)
 	}
 
-	if got != "chatbotgo:abc123:r1" {
-		t.Fatalf("ReissuedClientRequestID() = %q, want chatbotgo:abc123:r1", got)
+	if got != "chatbotrs:abc123:r1" {
+		t.Fatalf("ReissuedClientRequestID() = %q, want chatbotrs:abc123:r1", got)
 	}
 
-	maxed, err := ReissuedClientRequestID("chatbotgo:abc123", ReplyReissueMaxGenerations)
+	maxed, err := ReissuedClientRequestID("chatbotrs:abc123", ReplyReissueMaxGenerations)
 	if err != nil {
 		t.Fatalf("generation max error = %v, want nil", err)
 	}
 
-	if maxed != "chatbotgo:abc123:r2" {
-		t.Fatalf("generation max = %q, want chatbotgo:abc123:r2", maxed)
+	if maxed != "chatbotrs:abc123:r2" {
+		t.Fatalf("generation max = %q, want chatbotrs:abc123:r2", maxed)
 	}
 
-	if _, reissueErr := ReissuedClientRequestID("chatbotgo:abc123", 0); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
+	if _, reissueErr := ReissuedClientRequestID("chatbotrs:abc123", 0); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
 		t.Fatalf("generation 0 error = %v, want ErrReplyReissueGenerationOutOfRange", reissueErr)
 	}
 
-	if _, reissueErr := ReissuedClientRequestID("chatbotgo:abc123", -1); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
+	if _, reissueErr := ReissuedClientRequestID("chatbotrs:abc123", -1); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
 		t.Fatalf("generation -1 error = %v, want ErrReplyReissueGenerationOutOfRange", reissueErr)
 	}
 
-	if _, reissueErr := ReissuedClientRequestID("chatbotgo:abc123", ReplyReissueMaxGenerations+1); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
+	if _, reissueErr := ReissuedClientRequestID("chatbotrs:abc123", ReplyReissueMaxGenerations+1); !errors.Is(reissueErr, ErrReplyReissueGenerationOutOfRange) {
 		t.Fatalf("generation over max error = %v, want ErrReplyReissueGenerationOutOfRange", reissueErr)
 	}
 
@@ -78,11 +78,11 @@ func TestReissuedClientRequestID(t *testing.T) {
 		t.Fatal("158-char base error = nil, want validation error (candidate len 161)")
 	}
 
-	if _, err := ReissuedClientRequestID("chatbotgo:abc 123", 1); err == nil {
+	if _, err := ReissuedClientRequestID("chatbotrs:abc 123", 1); err == nil {
 		t.Fatal("invalid-charset base error = nil, want validation error")
 	}
 
-	if _, err := ReissuedClientRequestID("chatbotgo:abc123:r1", 2); !errors.Is(err, ErrReplyReissueBaseAlreadyReissued) {
+	if _, err := ReissuedClientRequestID("chatbotrs:abc123:r1", 2); !errors.Is(err, ErrReplyReissueBaseAlreadyReissued) {
 		t.Fatalf("already-reissued base error = %v, want ErrReplyReissueBaseAlreadyReissued", err)
 	}
 }
