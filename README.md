@@ -102,85 +102,12 @@ Git 체크아웃에서 `make lint build`를 실행하면 CI와 같은 린트와 
 위반은 먼저 코드로 고치고, 진짜 오탐인 경우에만 해당 줄의 `//nolint`·`#nosec` 주석에 사유를 적어
 억제합니다.
 
-## Rust 크레이트 (iris-client)
+## Rust 크레이트 (`iris-client-rs`)
 
-`iris-client/`는 같은 계약을 Rust로 옮긴 크레이트입니다. 저장소 루트가 Cargo 작업공간이며,
-툴체인과 MSRV는 Iris와 같은 Rust 1.100.1(edition 2024)입니다. crates.io에는 게시하지 않으므로
-소비자는 Git 커밋을 고정해 의존합니다. HTTP/3 계층(`iris-h3`)과 JSON 검증(`jsonv`)은
-[park285/shared-rs](https://github.com/park285/shared-rs)의 크레이트를 씁니다. 소비자가 shared-rs 크레이트를 함께 쓰면
-`iris-client`의 `Cargo.toml`이 가리키는 shared-rs rev와 글자까지 같은 rev로 고정해야 같은 크레이트가 두 벌 들어오지 않습니다.
+이 저장소에 있던 Rust 크레이트 `iris-client/`는 독립 공개 저장소 [park285/iris-client-rs](https://github.com/park285/iris-client-rs)로 분리되었습니다.
+Rust 소비자는 `iris-client-rs`를 Git rev로 고정해 의존하고, 의존하는 `shared-rs` 크레이트 rev를 일치시켜야 합니다.
 
-```toml
-[dependencies]
-iris-client = { git = "https://github.com/park285/iris-client-go.git", rev = "<커밋 SHA>" }
-iris-h3 = { git = "https://github.com/park285/shared-rs.git", rev = "<iris-client가 쓰는 shared-rs 커밋 SHA>" }
-```
-
-| Go | Rust |
-|---|---|
-| `iris.NewClient`와 옵션 | `iris_client::Client::builder()`의 `base_url`, `bot_token`, `transport`, `timeout`, `h3_ca_cert_file`, `h3_server_name`, `h3_dial_guard` |
-| `iris.NewH3DialGuardForBaseURL` | `iris_client::BaseUrlDialGuard::new` |
-| `webhook.NewDurableHandler`, `webhook.DecodeMessage`, `webhook.MessageContext` | `iris_client::webhook::Handler::builder`, `decode_message`, `MessageContext` |
-| shared-go `kakaoformat.IsOpenChat` | `iris_client::webhook::is_open_chat(room_type, room_link_id)`. 방 링크 ID가 있거나 방 종류가 `O`·`o`로 시작하면 오픈채팅입니다. |
-| `webhooksign.SignRequest` | `iris_client::webhooksign::sign_request` |
-
-전송은 quinn·h3 기반 HTTP/3이고 TLS 공급자는 aws-lc-rs 하나이며 키 교환은 하이브리드 양자내성 `X25519MLKEM768`을 먼저 제안합니다. HTTP/1은 loopback `GET /health`·`/ready`
-probe 전용입니다. 인증 epoch 발견과 갱신, client request ID 충돌과 재발급, 16 MiB 응답 한도,
-webhook v3 서명은 Go SDK와 같은 계약이며, 서명 정규화와 webhook v3 서명은 Go 구현과 교차 검증했습니다.
-
-답장 재발급은 `send_with_reissue(base, derive, is_pre_handoff_conflict, send)`가 맡습니다(shared-go `irisdurable.ReissueLadder.Run`).
-세대 0은 `base`를 그대로 보내고, 발급 전 충돌이면 `derive(base, 세대)`로 만든 ID로 `REPLY_REISSUE_MAX_GENERATIONS`까지 다시 보냅니다.
-`derive`에는 보통 `reissued_client_request_id`를, 충돌 판정에는 `Error::is_pre_handoff_client_request_id_conflict`를 넘깁니다.
-실패는 `ReissueFailure`의 `Rejected`(충돌이 아닌 오류와 그 세대), `Exhausted`(마지막 세대도 충돌),
-`Underivable`(다음 ID를 만들지 못함, 직전 충돌 오류를 함께 담음)로 나뉩니다. 취소는 future를 drop해 이뤄지므로 Go의 `ctx.Err()` 확인은 없습니다.
-보낸 ID 순서와 실패 분류는 Go 구현과 같은 사례 5가지로 대조했습니다.
-
-Go SDK와 다른 점은 다음과 같습니다.
-
-- 호출별 `context`가 없습니다. 취소는 future를 drop해 이뤄지고, 시도마다 `timeout`이 적용됩니다.
-- `ReplyFile`은 메모리의 `Bytes`를 보냅니다.
-- 생략 가능한 조회 값은 0·빈 문자열 대신 `Option`으로 받습니다. `RoomEventsQuery`의 `event_type`·`limit`·`after`·`before`,
-  `search_nickname_history_exact`의 `limit`, `QueryMemberStatsRequest`의 `limit`·`min_messages`, `QueryRecentMessagesRequest`의 `limit`(모두 `Option<NonZeroU32>`)이 그렇고,
-  `get_members_with_profile_refresh`는 `profile_user_id`를 항상 보냅니다(새로 고치지 않으려면 `get_members`).
-  `h3_ca_cert_file`은 경로(`impl Into<PathBuf>`)를 받고, 설정하지 않으면 H3 클라이언트를 만들지 않습니다. `send_multiple_images`는 이미지를 `&[Bytes]`로 빌립니다.
-- 서명 시각을 구할 때 시스템 시계가 Unix epoch보다 앞서면 0으로 서명하지 않고 오류를 돌려줍니다.
-- webhook 수락기(admitter)가 오류를 내거나 시간을 넘기면 503과 함께 `tracing` 경고를 남깁니다.
-- 요청에 `Accept-Encoding`·`User-Agent`를 넣지 않고, 로그는 `tracing`으로 남깁니다.
-- webhook `Handler::handle`은 HTTP 상태 코드를 돌려주며 응답 작성은 호출자 서버가 맡습니다. UTF-8이 아닌 헤더 값은 없는 값으로 봅니다.
-- `HttpError`에는 공개 생성자가 없습니다.
-- `/reply`는 한 번만 보냅니다. `WithReplyRetry`에 해당하는 재시도와 `TransportMetrics`는 없고, 429·전송 오류를 다시 보낼지는 `Error::is_retryable`과 `HttpError::retry_after`를 보는 호출부가 정합니다. 인증 epoch 불일치에 따른 재서명은 Go처럼 호출당 한 번 합니다.
-  `Client::close` 뒤의 오류는 `Error::is_closed()`가 참이고 `is_retryable()`은 거짓입니다.
-- `HttpError::retry_after`는 `Option<Duration>`이고, `HttpError::code`와 `Error::http_error_code`는 `Option<&str>`을 돌려줍니다. Go의 0·빈 문자열에 해당하는 값은 `None`입니다.
-- `Error`·`HttpError`·`TransportError`는 `std::error::Error`입니다. 표시 문구에는 자기 층의 문맥만 담고 원인은 `source()`로 잇습니다.
-  `source()`는 분류 표지를 건너뛰고 전송 계층의 `io::Error`·`hyper::Error`·`iris_h3::Error`와 JSON `serde_json::Error`까지 닿습니다.
-  한 줄 로그는 `source()` 사슬을 `: `로 이어 씁니다(shared-rs `logging`의 오류 필드가 이렇게 출력함). `to_string()`만 쓰면 바깥 문맥만 남습니다.
-  `Error`의 `Debug`는 사슬 전체를 보여 줍니다. `HttpError`의 표시·`Debug`는 요청 대상의 쿼리를 지웁니다(`url` 필드에는 그대로 남음).
-  shared-rs `iris_h3`·`healthprobe`·`envutil` 오류도 같은 규칙입니다.
-- webhook 서명 헤더(`X-Iris-Timestamp`·`X-Iris-Nonce`·`X-Iris-Signature`·`X-Iris-Body-Sha256`)나 `Host`가 두 번 이상 오면 첫 값을 쓰지 않고 거부합니다.
-  HTTP/2 이상 요청은 `:authority`와 `Host`가 같은 authority를 가리켜야 하고(빈 `Host`는 없는 것으로 봄), HTTP/1.1 절대 형식 요청은 요청 URI의 authority로 서명을 확인합니다.
-- `BaseUrlDialGuard`의 주소 갱신이 실패하면 TTL을 기다리지 않고 5초 뒤 다시 갱신합니다. 그동안은 이전 주소 집합을 그대로 씁니다.
-- 오류 로그의 헤더 값 가림은 값이 빈 헤더 뒤에서 다음 줄로 넘어가지 않습니다. 다음 줄이 공백·탭으로 시작하는 접힌 줄일 때만 값으로 봅니다.
-- HTTP/1 probe는 요청마다 새 연결을 열고 `Connection: close`를 보냅니다. Go는 keep-alive 연결을 다시 씁니다.
-- GET·`fetch_media_chunk` 응답 본문이 이미 JSON 문법에 어긋난 뒤에 끊겨도 값의 끝을 찾기 전에 끊기면 결과 불명 `TransportError`로 봅니다.
-  Go는 문법 오류에서 읽기를 멈추므로 같은 응답을 영구 오류로 돌려줍니다. 두 경우 모두 멱등 요청이라 재시도에 부수효과는 없습니다.
-- H3 연결은 이름 조회 결과에서 IPv4부터 IPv4·IPv6를 번갈아 최대 4개 주소를 시도합니다(`iris_h3::candidates`). 앞 주소가 그 주소 때문에
-  실패하면(dial guard 거부, 로컬 소켓 실패, QUIC handshake 시간 초과) 바로, 250 ms 안에 연결되지 않으면 그때 다음 주소를 시작하고,
-  먼저 연결된 하나로 요청을 한 번 보냅니다. 상대가 응답한 실패(인증서·ALPN·QUIC 연결 오류)는 다른 주소를 시도하지 않습니다.
-  시도 전체는 handshake 기한 10초 안이고, 모든 주소가 주소 때문에 실패하면 가장 앞 주소의 오류로 분류합니다. Go(quic-go)는 주소 하나만 골라 시도합니다.
-- H3 handshake 기한 10초는 이름 조회와 dial guard 확인까지 덮습니다. Go에는 이 안쪽 기한이 없고 호출 `context`만 걸립니다. 어느 쪽이든
-  dial 도중 기한이 지나면 그 HTTP 요청은 `ErrNotSent`가 아닌 결과 불명 전송 오류(`is_transport()`)입니다. Go도 guard 확인 중 `context` 기한이
-  지나면 guard 오류 대신 `context deadline exceeded` 전송 오류를 돌려줍니다. guard 경로에서 `ErrNotSent`가 되는 것은 기한 전에 끝난 이름 조회
-  실패와 guard 거부입니다.
-- HTTP/1 probe는 같은 후보를 3초 dial 기한 하나 안에서 차례로 시도합니다. 앞 주소가 응답하지 않으면 그 주소가 기한을 모두 써서 다음 주소를
-  시도하지 못하고, 오류는 마지막으로 시도한 주소의 것입니다. Go `net.Dialer`는 기한을 주소별로 나누고 주소 패밀리 사이에 300 ms 뒤 대체 연결을 시작합니다.
-- `timeout`과 `DialGuardOptions`의 `ttl`·`resolve_timeout`은 30년을 넘는 값을 30년으로 줄여 씁니다(`Duration::MAX`도 받음).
-- `parse_base_endpoint`와 `build()`는 `http::Uri`로 나타낼 수 없는 base URL(호스트의 `<`·`>`·`"` 등)을 거절합니다. Go는 같은 URL로 client를 만들고 첫 요청에서 실패합니다.
-
-`make rust`는 `cargo fmt` 검사, clippy 게이트(`scripts/ci/cargo-clippy-gate.py`), `cargo test --workspace --locked`를
-실행합니다. clippy에는 파일 길이 lint가 없으므로, clippy 게이트가 무시 대상이 아닌 `.rs` 파일이 800줄을 넘을 때도 실패로 돌립니다.
-이 한도는 shared-go와 두 봇의 Go 린트 `file-length-limit`과 같습니다. `make rust-audit`는 `cargo audit`와 `deny.toml` 기준의 `cargo deny`를 경고까지 실패로 돌립니다.
-두 대상은 pre-push 게이트(`scripts/ci/pre-push-gate.sh`)에 포함됩니다. CI는 `make rust`를, security 워크플로는 `make rust-audit`를
-실행합니다. 태그 release 게이트(`scripts/ci/release-gate.sh`)는 Go 모듈만 검사합니다.
+이 저장소는 Go SDK(`github.com/park285/iris-client-go/v6`)와 `adapters/valkeydedup`만 소유하며, 태그 release 게이트(`scripts/ci/release-gate.sh`)와 CI는 Go 모듈만 검사합니다.
 
 ## 빠른 시작 (Quick Start)
 
@@ -565,7 +492,6 @@ webhook/           # durable WebhookHandler, DecodeMessage와 메시지 스키�
 webhooksign/       # Webhook signature v3 요청 header 생성 helper
 adapters/valkeydedup/  # 독립 Go 모듈: Valkey 기반 webhook HMAC nonce store
 internal/client/   # transport/signing/multipart/query/common 내부 구현
-iris-client/       # Rust 크레이트: 클라이언트, webhook 수신·검증, webhooksign
 ```
 
 ---
