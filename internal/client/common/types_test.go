@@ -8,7 +8,7 @@ import (
 
 func TestReplyRequestJSON(t *testing.T) {
 	threadID := "12345"
-	clientRequestID := "chatbotgo:log-42:reply-v1"
+	clientRequestID := "chatbotrs:log-42:reply-v1"
 
 	tests := []struct {
 		name      string
@@ -38,7 +38,7 @@ func TestReplyRequestJSON(t *testing.T) {
 				Room:            testRoomA,
 				Data:            testHelloText,
 			},
-			wantJSON: `{"clientRequestId":"chatbotgo:log-42:reply-v1","type":"text","room":"room-a","data":"hello"}`,
+			wantJSON: `{"clientRequestId":"chatbotrs:log-42:reply-v1","type":"text","room":"room-a","data":"hello"}`,
 			wantRound: ReplyRequest{
 				ClientRequestID: &clientRequestID,
 				Type:            testReplyTypeText,
@@ -119,7 +119,7 @@ func TestReplyRequestMentionsJSON(t *testing.T) {
 }
 
 func TestReplyImageMetadataJSON(t *testing.T) {
-	clientRequestID := "chatbotgo:log-42:image-v1"
+	clientRequestID := "chatbotrs:log-42:image-v1"
 
 	tests := []struct {
 		name      string
@@ -149,7 +149,7 @@ func TestReplyImageMetadataJSON(t *testing.T) {
 				Room:            testRoomA,
 				Images:          []ImagePartSpec{},
 			},
-			wantJSON: `{"clientRequestId":"chatbotgo:log-42:image-v1","type":"image","room":"room-a","images":[]}`,
+			wantJSON: `{"clientRequestId":"chatbotrs:log-42:image-v1","type":"image","room":"room-a","images":[]}`,
 			wantRound: ReplyImageMetadata{
 				ClientRequestID: &clientRequestID,
 				Type:            testReplyTypeImage,

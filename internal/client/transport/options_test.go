@@ -13,7 +13,7 @@ import (
 
 func TestApplySendOptions(t *testing.T) {
 	threadID := "12345"
-	clientRequestID := "chatbotgo:log-42:reply-v1"
+	clientRequestID := "chatbotrs:log-42:reply-v1"
 
 	tests := []struct {
 		name string
@@ -64,7 +64,7 @@ func TestApplySendOptions(t *testing.T) {
 
 func TestValidateSendOptionsValidCases(t *testing.T) {
 	threadID := "12345"
-	clientRequestID := "chatbotgo:log-42:reply-v1"
+	clientRequestID := "chatbotrs:log-42:reply-v1"
 
 	tests := []validateSendOptionsSuccessCase{
 		{
@@ -118,7 +118,7 @@ func TestValidateSendOptionsInvalidCases(t *testing.T) {
 		},
 		{
 			name:    "reject client request id with space",
-			input:   sendOptions{ClientRequestID: new("chatbotgo:bad space:reply-v1")},
+			input:   sendOptions{ClientRequestID: new("chatbotrs:bad space:reply-v1")},
 			wantErr: "iris: clientRequestId must be 8..160 ASCII bytes using [A-Za-z0-9._:-]",
 		},
 		{
@@ -261,12 +261,12 @@ func TestValidateClientRequestIDMatchesSendTimeValidation(t *testing.T) {
 	t.Parallel()
 
 	for _, id := range []string{
-		"chatbotgo:room-1:reply-v1",
-		"chatbotgo:room-1:reply-v1:r1",
+		"chatbotrs:room-1:reply-v1",
+		"chatbotrs:room-1:reply-v1:r1",
 		"short",
-		"chatbotgo:bad space:reply-v1",
+		"chatbotrs:bad space:reply-v1",
 		"예티:reply-v1",
-		"  chatbotgo:room-1:reply-v1  ",
+		"  chatbotrs:room-1:reply-v1  ",
 		strings.Repeat("a", 161),
 	} {
 		publicErr := ValidateClientRequestID(id)

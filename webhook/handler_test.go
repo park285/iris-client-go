@@ -775,7 +775,7 @@ func TestServeHTTPAcceptedPreservesTypeOnlyObserverPayload(t *testing.T) {
 
 	defer closeHandler(t, handler)
 
-	body := `{"route":"chatbotgo-observer","messageId":"msg-observer-type-only-1","text":"","room":"room-a","sender":"iris-system","userId":"user-1","type":"0","origin":"MSG"}`
+	body := `{"route":"chatbotrs-observer","messageId":"msg-observer-type-only-1","text":"","room":"room-a","sender":"iris-system","userId":"user-1","type":"0","origin":"MSG"}`
 	request := newValidRequest(t.Context(), t, body)
 
 	recorder := httptest.NewRecorder()
@@ -788,7 +788,7 @@ func TestServeHTTPAcceptedPreservesTypeOnlyObserverPayload(t *testing.T) {
 		t.Fatalf("message = %#v, want type-only observer message", got)
 	}
 
-	if got.Msg != "" || got.JSON.Route != "chatbotgo-observer" || got.JSON.Type != "0" {
+	if got.Msg != "" || got.JSON.Route != "chatbotrs-observer" || got.JSON.Type != "0" {
 		t.Fatalf("message = %#v, want preserved observer route and type", got)
 	}
 }
