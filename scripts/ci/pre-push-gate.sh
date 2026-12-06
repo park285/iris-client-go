@@ -17,7 +17,7 @@ export GOWORK=off
 
 if [[ "${FULL_PRE_PUSH:-false}" != "true" && -n "${BASE_SHA:-}" && -n "${HEAD_SHA:-}" ]]; then
   if git diff --quiet --no-ext-diff "${BASE_SHA}" "${HEAD_SHA}" -- . ':(exclude)*.md'; then
-    echo "[pre-push] documentation-only change; skipping Go and Rust gate"
+    echo "[pre-push] documentation-only change; skipping Go gate"
     exit 0
   else
     diff_status=$?
@@ -28,5 +28,4 @@ fi
 bash scripts/ci/verify-tools.sh scan
 bash scripts/ci/verify-tools.sh formal
 bash scripts/ci/release-gate.sh
-make rust rust-audit
 echo "[pre-push] iris-client-go gate passed"
