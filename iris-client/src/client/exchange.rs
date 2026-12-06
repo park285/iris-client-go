@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 
-use super::retry::{INITIAL_BACKOFF, MAX_BACKOFF, parse_retry_after, retry_delay, retryable_reply};
-use super::{Inner, PATH_HEALTH, PATH_READY, PATH_REPLY};
+use super::retry_after::parse_retry_after;
+use super::{Inner, PATH_HEALTH, PATH_READY};
 use crate::endpoint::BaseEndpoint;
 use crate::error::{
     AUTH_EPOCH_MISMATCH_CODE, Error, HttpError, Sentinel, TransportError, redacted_url,
@@ -122,12 +122,14 @@ pub fn redirect_refusal(base: &BaseEndpoint, incoming: &Incoming) -> Option<Erro
 }
 
 fn target_error(error: TargetError) -> Error {
-    let cause = match error {
-        TargetError::DuplicateQueryKey => Error::sentinel(Sentinel::DuplicateQueryKey),
-        TargetError::MalformedQuery => Error::message(error.to_string()),
-    };
-    let message = format!("sign iris request: sign request: canonical target: {cause}");
-    Error::wrap(message, vec![cause])
+    const PREFIX: &str = "sign iris request: sign request: canonical target";
+    match error {
+        TargetError::DuplicateQueryKey => {
+            let marker = Error::sentinel(Sentinel::DuplicateQueryKey);
+            Error::wrap(format!("{PREFIX}: {marker}"), vec![marker])
+        }
+        TargetError::MalformedQuery => Error::caused(PREFIX, error),
+    }
 }
 
 fn nonce(epoch: &str) -> Result<String, Error> {
@@ -146,8 +148,7 @@ fn now_millis() -> Result<u128, Error> {
 }
 
 fn header(value: &str) -> Result<HeaderValue, Error> {
-    HeaderValue::from_str(value)
-        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))
+    HeaderValue::from_str(value).map_err(|error| Error::caused("build iris request", error))
 }
 
 impl Inner {
@@ -244,10 +245,7 @@ impl Inner {
             if !self.should_refresh(nonce, &failure, &mut attempt.refreshed) {
                 return Err(response_failure(call, failure));
             }
-            outgoing = self
-                .sign(call.prepared, attempt.deadline)
-                .await
-                .map_err(Error::stop)?;
+            outgoing = self.sign(call.prepared, attempt.deadline).await?;
         }
     }
 
@@ -309,58 +307,11 @@ impl Inner {
         prepared: &Prepared,
         has_key: bool,
     ) -> Result<T, Error> {
-        let max_attempts = if self.reply_retry_max > 0 && prepared.path == PATH_REPLY {
-            self.reply_retry_max
-        } else {
-            1
-        };
-        let mut retry = RetryState {
-            backoff: INITIAL_BACKOFF,
-            unknown: None,
-            refreshed: false,
-            attempt: 1,
-        };
-        loop {
-            let error = match self
-                .post_attempt(prepared, has_key, &mut retry.refreshed)
-                .await
-            {
-                Ok(value) => return Ok(value),
-                Err(Failure::Build(error)) => return Err(retry.finish(error, prepared, has_key)),
-                Err(Failure::Send(error)) => error,
-            };
-            if error.is(Sentinel::Transport) {
-                retry.unknown = Some(error.clone());
-            }
-            if !retryable_reply(&error, has_key) || retry.attempt >= max_attempts {
-                return Err(retry.finish(error, prepared, has_key));
-            }
-            self.wait(&error, &mut retry).await;
-        }
-    }
-
-    async fn wait(&self, error: &Error, retry: &mut RetryState) {
-        let (delay, retry_after) = retry_delay(error, retry.backoff);
-        self.metrics.observe_reply_retry(retry.attempt, delay);
-        if retry_after {
-            self.metrics.observe_reply_retry_after(delay);
-        }
-        tokio::time::sleep(delay).await;
-        retry.backoff = (retry.backoff * 2).min(MAX_BACKOFF);
-        retry.attempt += 1;
-    }
-
-    async fn post_attempt<T: DeserializeOwned>(
-        &self,
-        prepared: &Prepared,
-        has_key: bool,
-        refreshed: &mut bool,
-    ) -> Result<T, Failure> {
         let deadline = Instant::now() + self.timeout;
         let outgoing = self
             .sign(prepared, deadline)
             .await
-            .map_err(|error| Failure::Build(error.context(&format!("post {}", prepared.path))))?;
+            .map_err(|error| error.context(&format!("post {}", prepared.path)))?;
         let call = Call {
             prepared,
             op: "post",
@@ -370,14 +321,10 @@ impl Inner {
         };
         let mut attempt = Attempt {
             deadline,
-            refreshed: *refreshed,
+            refreshed: false,
         };
-        let result = self.execute(outgoing, &call, &mut attempt).await;
-        *refreshed = attempt.refreshed;
-        let incoming = result.map_err(Failure::Send)?;
-        self.decode_typed(incoming, &call, deadline)
-            .await
-            .map_err(Failure::Send)
+        let incoming = self.execute(outgoing, &call, &mut attempt).await?;
+        self.decode_typed(incoming, &call, deadline).await
     }
 
     pub(crate) async fn post_strict<T: DeserializeOwned>(
@@ -413,46 +360,12 @@ impl Inner {
                     unknown_outcome(&call, error.context("read body").context(&context))
                 }
             })?;
-        json::decode(&payload).map_err(|error| Error::caused(format!("{context}: {error}"), error))
-    }
-}
-
-enum Failure {
-    Build(Error),
-    Send(Error),
-}
-
-struct RetryState {
-    backoff: Duration,
-    unknown: Option<Error>,
-    refreshed: bool,
-    attempt: u32,
-}
-
-impl RetryState {
-    fn finish(self, last: Error, prepared: &Prepared, idempotent: bool) -> Error {
-        let Some(unknown) = self.unknown else {
-            return last;
-        };
-        if last.is(Sentinel::Transport) || last.client_request_id_conflict_code().is_some() {
-            return last;
-        }
-        let message = format!("{unknown} (final attempt: {last})");
-        Error::transport(TransportError {
-            op: "retry outcome unknown".to_owned(),
-            url: prepared.path.clone(),
-            idempotent,
-            cause: Some(Error::wrap(message, vec![unknown])),
-        })
+        json::decode(&payload).map_err(|error| Error::caused(context, error))
     }
 }
 
 fn response_failure(call: &Call<'_>, failure: HttpError) -> Error {
-    let error = Error::http(failure).context(&format!("{} {}", call.op, redacted_url(call.path)));
-    if error.is(Sentinel::NotSent) {
-        return error.stop();
-    }
-    error
+    Error::http(failure).context(&format!("{} {}", call.op, redacted_url(call.path)))
 }
 
 fn decode_failure(call: &Call<'_>, error: Error, interrupted: bool) -> Error {
@@ -528,7 +441,7 @@ fn decode_first_value<T: DeserializeOwned>(read: &FirstValue) -> Result<T, Error
         return Err(too_large(TYPED_RESPONSE_MAX_BYTES));
     }
     let value = &read.buffer[..read.end.unwrap_or(read.buffer.len())];
-    json::decode(value).map_err(|error| Error::caused(error.to_string(), error))
+    json::decode(value).map_err(Error::foreign)
 }
 
 #[derive(Clone, Copy)]

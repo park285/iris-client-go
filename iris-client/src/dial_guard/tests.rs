@@ -13,7 +13,7 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Metadata, span};
 
 use super::{BaseUrlDialGuard, DialGuardOptions, Lookup, Resolve};
-use crate::error::{Error, Sentinel};
+use crate::error::{Error, Sentinel, chain_text};
 use crate::transport::DialGuard;
 
 const TTL: Duration = Duration::from_secs(60);
@@ -125,7 +125,7 @@ async fn literal_ip_hosts_skip_the_resolver() {
             .allow(denied.parse().expect("ip"))
             .await
             .expect_err("denied");
-        assert!(error.to_string().contains(allowed), "{error}");
+        assert!(chain_text(&error).contains(allowed), "{error}");
         assert_eq!(script.calls(), 0);
     }
     let public = BaseUrlDialGuard::new("https://192.0.2.90:31001", DialGuardOptions::default())
@@ -300,7 +300,7 @@ async fn invalid_base_urls_are_rejected() {
         let error = guard_with(base, &script, DialGuardOptions::default())
             .await
             .expect_err(base);
-        assert!(!error.to_string().contains("secret"), "{error}");
+        assert!(!chain_text(&error).contains("secret"), "{error}");
         assert_eq!(script.calls(), 0, "{base}");
     }
 }
@@ -328,7 +328,7 @@ async fn initial_resolve_is_bounded_by_the_resolve_timeout() {
         .await
         .expect_err("timeout");
     assert!(error.is(Sentinel::DeadlineExceeded), "{error}");
-    assert!(error.to_string().contains("iris.test"), "{error}");
+    assert!(chain_text(&error).contains("iris.test"), "{error}");
 }
 
 #[tokio::test]
@@ -337,7 +337,7 @@ async fn initial_resolve_failure_is_reported() {
     let error = guard_with(BASE, &script, DialGuardOptions::default())
         .await
         .expect_err("failure");
-    let message = error.to_string();
+    let message = chain_text(&error);
     assert!(
         message.contains("initial DNS failure") && message.contains("iris.test"),
         "{message}"
@@ -346,7 +346,7 @@ async fn initial_resolve_failure_is_reported() {
     let error = guard_with(BASE, &empty, DialGuardOptions::default())
         .await
         .expect_err("empty");
-    assert!(error.to_string().contains("no IP addresses"), "{error}");
+    assert!(chain_text(&error).contains("no IP addresses"), "{error}");
 }
 
 #[tokio::test(start_paused = true)]

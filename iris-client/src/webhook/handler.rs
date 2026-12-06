@@ -20,7 +20,7 @@ use super::verify::{
     SignatureVersion, has_signature_headers, header_text, message_id_header, request_authority,
     request_target, signature_version, timestamp_within_replay_window, unique_value,
 };
-use crate::error::Error;
+use crate::error::{Error, chain_text};
 use crate::hmac::{
     IRIS_BODY_SHA256, IRIS_NONCE, IRIS_SIGNATURE, IRIS_TIMESTAMP, Signer, WebhookTranscript,
     canonical_target, sha256_hex,
@@ -215,6 +215,7 @@ enum Outcome {
     Accept,
     Reject,
     Unavailable,
+    Closed,
 }
 
 fn error_chain<'a>(
@@ -336,6 +337,10 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
             match self.authorize_body(parts, &signed, &body).await {
                 Outcome::Accept => return Ok(body),
                 Outcome::Unavailable => return Err(StatusCode::SERVICE_UNAVAILABLE),
+                Outcome::Closed => {
+                    self.metrics.observe_enqueue_failure();
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
                 Outcome::Reject => {}
             }
         }
@@ -421,6 +426,9 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         self.diagnostics
             .v3_validated
             .fetch_add(1, Ordering::Relaxed);
+        if self.lifecycle.is_closed() {
+            return Outcome::Closed;
+        }
         self.check_nonce(parts.method.as_str(), signed).await
     }
 
@@ -436,8 +444,8 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         let error = match tokio::time::timeout(self.nonce_timeout, check).await {
             Ok(Ok(false)) => return Outcome::Accept,
             Ok(Ok(true)) => return Outcome::Reject,
-            Ok(Err(error)) => format!("check nonce replay: {error}"),
-            Err(_) => "check nonce replay: context deadline exceeded".to_owned(),
+            Ok(Err(error)) => format!("check nonce replay: {}", chain_text(&*error)),
+            Err(_) => "check nonce replay: deadline exceeded".to_owned(),
         };
         tracing::warn!(
             error,
@@ -452,7 +460,7 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         self.metrics.observe_decode_latency(started.elapsed());
         result.map_err(|failure| {
             if matches!(failure, ParseFailure::Decode(_)) {
-                tracing::warn!(error = %failure, "webhook decode failed");
+                tracing::warn!(error = chain_text(&failure), "webhook decode failed");
             }
             self.metrics.observe_bad_request();
             StatusCode::BAD_REQUEST
@@ -472,14 +480,14 @@ impl<A: MessageAdmitter, N: SetOnceNonceStore> Handler<A, N> {
         }
     }
 
-    fn admitted<E: fmt::Display>(
+    fn admitted(
         &self,
-        result: Result<Result<Admission, E>, tokio::time::error::Elapsed>,
+        result: Result<Result<Admission, BoxError>, tokio::time::error::Elapsed>,
     ) -> Option<Admission> {
         match result {
             Ok(Ok(admission)) => Some(admission),
             Ok(Err(error)) => {
-                tracing::warn!(error = %error, "webhook admission failed");
+                tracing::warn!(error = chain_text(&*error), "webhook admission failed");
                 None
             }
             Err(_) => {

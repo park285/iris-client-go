@@ -6,6 +6,7 @@ use http::header::CONTENT_TYPE;
 
 use super::support::{Reply, Server, constant, serve_protected, success_for};
 use crate::client::RoomEventsQuery;
+use crate::error::chain_text;
 use crate::types::MediaChunkRequest;
 
 async fn echoing(body: &'static str) -> Server {
@@ -128,7 +129,7 @@ async fn reply_status_reads_the_queried_request() {
         .get_reply_status("req-abc")
         .await
         .expect_err("404");
-    assert!(error.to_string().contains("404"), "{error}");
+    assert!(chain_text(&error).contains("404"), "{error}");
 }
 
 #[tokio::test]
@@ -139,7 +140,7 @@ async fn error_messages_omit_the_request_query() {
         .search_nickname_history_exact(1, "secret-nickname", NonZeroU32::new(5))
         .await
         .expect_err("500");
-    let text = error.to_string();
+    let text = chain_text(&error);
     assert!(!text.contains("secret-nickname"), "{text}");
     assert!(
         text.contains("/rooms/1/nickname-history/search returned 500: boom"),
@@ -195,9 +196,7 @@ async fn media_chunk_validation_precedes_transport() {
         .await
         .expect_err("invalid");
     assert!(
-        error
-            .to_string()
-            .contains("chatId must be a canonical positive decimal"),
+        chain_text(&error).contains("chatId must be a canonical positive decimal"),
         "{error}"
     );
     assert_eq!(server.requests().len(), 0);

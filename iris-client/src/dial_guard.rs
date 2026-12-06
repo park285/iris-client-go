@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::client::LONGEST_WAIT;
 use crate::endpoint;
-use crate::error::Error;
+use crate::error::{Error, chain_text};
 use crate::transport::{DialGuard, GuardError, GuardFuture};
 
 const DEFAULT_TTL: Duration = Duration::from_secs(60);
@@ -135,7 +135,7 @@ impl BaseUrlDialGuard {
             return Ok(Self { state });
         }
         let allowed = state.resolve().await.map_err(|error| {
-            let message = format!("iris: resolve H3 dial guard host {}: {error}", state.host);
+            let message = format!("iris: resolve H3 dial guard host {}", state.host);
             Error::wrap(message, vec![error]).context("initialize h3 dial guard")
         })?;
         {
@@ -179,7 +179,7 @@ impl State {
             tokio::time::timeout(self.resolve_timeout, self.resolver.lookup(&self.host))
                 .await
                 .map_err(|_| Error::sentinel(crate::error::Sentinel::DeadlineExceeded))
-                .and_then(|lookup| lookup.map_err(|error| Error::caused(error.to_string(), error)))
+                .and_then(|lookup| lookup.map_err(Error::foreign))
                 .map_err(|error| error.context("resolve host"))?;
         let allowed = allowset(&addresses);
         if allowed.is_empty() {
@@ -216,7 +216,7 @@ impl State {
                 }
                 Err(error) => tracing::warn!(
                     host = %task_state.host,
-                    err = %error,
+                    err = chain_text(&error),
                     "H3 dial guard DNS refresh failed; keeping stale allowset"
                 ),
             }

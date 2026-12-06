@@ -16,7 +16,7 @@ pub mod webhooksign;
 pub use client::{
     Client, ClientBuilder, PATH_HEALTH, PATH_QUERY_MEMBER_STATS, PATH_QUERY_RECENT_MESSAGES,
     PATH_READY, PATH_REPLY, PATH_REPLY_STATUS, PATH_ROOMS, ReplyFile, RoomEventsQuery, SendOptions,
-    TransportKind, TransportMetrics, validate_client_request_id,
+    TransportKind, validate_client_request_id,
 };
 pub use dial_guard::{BaseUrlDialGuard, DialGuardOptions};
 pub use endpoint::{BaseEndpoint, parse_base_endpoint};

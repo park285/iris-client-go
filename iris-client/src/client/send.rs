@@ -93,6 +93,9 @@ fn check_send_options(options: &SendOptions) -> Result<Checked<'_>, Error> {
     })
 }
 
+const IMAGE_CONTENT_TYPE_ONLY_FOR_SEND_IMAGE: &str =
+    "iris: image_content_type is supported only for send_image";
+
 fn detect_image_content_type(data: &[u8]) -> Result<&'static str, Error> {
     match data {
         [0x89, b'P', b'N', b'G', ..] => Ok(MIME_IMAGE_PNG),
@@ -149,9 +152,7 @@ fn image_content_types(
     };
     let normalized = normalize_media_content_type(explicit)?;
     if images.len() != 1 {
-        return Err(Error::message(
-            "iris: imageContentType is supported only for SendImage",
-        ));
+        return Err(Error::message(IMAGE_CONTENT_TYPE_ONLY_FOR_SEND_IMAGE));
     }
     if normalized != detected[0] {
         return Err(Error::message(format!(
@@ -176,9 +177,7 @@ fn validate_image_options(options: &SendOptions) -> Result<(), Error> {
 
 fn validate_file_options(options: &SendOptions) -> Result<(), Error> {
     if options.image_content_type.is_some() {
-        return Err(Error::message(
-            "iris: imageContentType is supported only for SendImage",
-        ));
+        return Err(Error::message(IMAGE_CONTENT_TYPE_ONLY_FOR_SEND_IMAGE));
     }
     if !options.mentions.is_empty() {
         return Err(Error::message(
@@ -274,6 +273,10 @@ impl Client {
     ) -> Result<ReplyAcceptedResponse, Error> {
         let checked =
             check_send_options(options).map_err(|error| error.context("validate send options"))?;
+        if options.image_content_type.is_some() {
+            let error = Error::message(IMAGE_CONTENT_TYPE_ONLY_FOR_SEND_IMAGE);
+            return Err(error.context("validate send options"));
+        }
         let request = ReplyRequest {
             client_request_id: checked.client_request_id,
             kind: reply.kind,
@@ -325,7 +328,7 @@ impl Client {
         multipart::validate_images(images)
             .map_err(|error| error.context("validate image payloads"))?;
         if options.image_content_type.is_some() {
-            let error = Error::message("iris: imageContentType is supported only for SendImage");
+            let error = Error::message(IMAGE_CONTENT_TYPE_ONLY_FOR_SEND_IMAGE);
             return Err(error.context("validate image content type"));
         }
         let content_types = image_content_types(images, None)
@@ -354,12 +357,8 @@ impl Client {
             images: Some(image_manifest(reply.images, reply.content_types)),
             files: None,
         };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::caused(
-                format!("post {PATH_REPLY}: encode metadata: {error}"),
-                error,
-            )
-        })?;
+        let metadata = serde_json::to_vec(&metadata)
+            .map_err(|error| Error::caused(format!("post {PATH_REPLY}: encode metadata"), error))?;
         let envelope = multipart::image_envelope(
             &boundary()?,
             Bytes::from(metadata),
@@ -400,12 +399,8 @@ impl Client {
                 file_name: Some(file.file_name()),
             }]),
         };
-        let metadata = serde_json::to_vec(&metadata).map_err(|error| {
-            Error::caused(
-                format!("post {PATH_REPLY}: encode metadata: {error}"),
-                error,
-            )
-        })?;
+        let metadata = serde_json::to_vec(&metadata)
+            .map_err(|error| Error::caused(format!("post {PATH_REPLY}: encode metadata"), error))?;
         let envelope = multipart::file_envelope(&boundary()?, &metadata, file, &content_type)
             .map_err(|error| {
                 error.context(&format!("post {PATH_REPLY}: create multipart body factory"))

@@ -96,8 +96,8 @@ impl Http1Transport {
         let target = join_host_port(base.hostname(), port);
         tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(addresses.as_slice()))
             .await
-            .map_err(|_| Error::message(format!("dial tcp {target}: i/o timeout")))?
-            .map_err(|error| Error::caused(format!("dial tcp {target}: {error}"), error))
+            .map_err(|_| Error::message(format!("connect {target}: timed out")))?
+            .map_err(|error| Error::caused(format!("connect {target}"), error))
     }
 
     pub(crate) async fn send(
@@ -115,7 +115,7 @@ impl Http1Transport {
         let message = message(base, request)?;
         let response = tokio::time::timeout(HEADER_TIMEOUT, sender.send_request(message))
             .await
-            .map_err(|_| Error::message("timeout awaiting response headers"))?
+            .map_err(|_| Error::message("response headers timed out"))?
             .map_err(transport_failure)?;
         let (parts, body) = response.into_parts();
         Ok(Incoming {
@@ -132,7 +132,7 @@ impl Http1Transport {
 fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<Chunks>, Error> {
     let target: Uri = format!("{}{}", base.path(), request.target)
         .parse()
-        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
+        .map_err(|error| Error::caused("build iris request", error))?;
     let length = request.body_length();
     let mut message = http::Request::new(Chunks {
         chunks: request.body.iter().cloned().collect(),
@@ -142,7 +142,7 @@ fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<Chun
     *message.uri_mut() = target;
     *message.headers_mut() = request.headers.clone();
     let host = HeaderValue::from_str(base.host())
-        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
+        .map_err(|error| Error::caused("build iris request", error))?;
     message.headers_mut().insert(HOST, host);
     message
         .headers_mut()

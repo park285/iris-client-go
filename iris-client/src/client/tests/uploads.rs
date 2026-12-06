@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::support::{ACCEPTED, Recorded, Reply, Server, constant, multipart, serve_protected};
 use crate::client::{ReplyFile, SendOptions};
+use crate::error::chain_text;
 use crate::hmac::sha256_hex;
 use crate::types::{MentionUserId, ReplyMention};
 
@@ -87,7 +88,7 @@ async fn invalid_options_are_rejected_before_transport() {
         .await
         .expect_err("thread id");
     assert!(
-        error.to_string().contains("threadId must be numeric"),
+        chain_text(&error).contains("threadId must be numeric"),
         "{error}"
     );
     let mentioned = SendOptions {
@@ -104,6 +105,23 @@ async fn invalid_options_are_rejected_before_transport() {
             .await
             .is_err()
     );
+    let typed = SendOptions {
+        image_content_type: Some("image/png".to_owned()),
+        ..SendOptions::default()
+    };
+    for error in [
+        client.send_message("room-a", "hello", &typed).await.err(),
+        client
+            .send_rich_text("room-a", "**hi**", &typed)
+            .await
+            .err(),
+    ] {
+        let error = error.expect("text replies reject image_content_type");
+        assert!(
+            chain_text(&error).contains("image_content_type is supported only for send_image"),
+            "{error}"
+        );
+    }
     assert_eq!(server.requests().len(), 0);
 }
 
@@ -150,7 +168,7 @@ async fn image_format_errors_precede_transport() {
         ),
     ];
     for (error, expected) in cases {
-        let message = error.map_or_default(|error| error.to_string());
+        let message = error.map_or_default(|error| chain_text(&error));
         assert!(message.contains(expected), "{message}");
     }
     assert_eq!(server.requests().len(), 0);
@@ -326,6 +344,6 @@ async fn unsafe_file_name_is_rejected_before_transport() {
         .send_file("room-a", &file, &SendOptions::default())
         .await
         .expect_err("unsafe name");
-    assert!(error.to_string().contains("invalid file name"), "{error}");
+    assert!(chain_text(&error).contains("invalid file name"), "{error}");
     assert_eq!(server.requests().len(), 0);
 }

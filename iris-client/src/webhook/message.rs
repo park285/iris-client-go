@@ -190,7 +190,7 @@ pub(super) enum ParseFailure {
 impl fmt::Display for ParseFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Decode(error) => write!(f, "decode webhook request: {error}"),
+            Self::Decode(_) => f.write_str("decode webhook request"),
             Self::Invalid => f.write_str(INVALID_REQUEST),
             Self::InvalidMessageId => write!(f, "{INVALID_REQUEST}: messageId"),
         }
@@ -270,7 +270,7 @@ pub(super) fn parse_request(body: &[u8]) -> Result<WebhookRequest, ParseFailure>
 pub fn decode_message(body: &[u8]) -> Result<Message, Error> {
     parse_request(body)
         .map(build_message)
-        .map_err(|failure| Error::caused(failure.to_string(), failure))
+        .map_err(Error::foreign)
 }
 
 fn trimmed(mut value: String) -> String {

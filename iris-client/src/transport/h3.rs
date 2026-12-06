@@ -48,7 +48,7 @@ impl Stream {
 
 fn load_roots(ca_file: Option<&Path>) -> Result<Roots, Error> {
     let ca_file = ca_file.ok_or_else(|| Error::sentinel(Sentinel::MissingH3CaCertFile))?;
-    iris_h3::load_roots(ca_file).map_err(|error| Error::caused(format!("iris: {error}"), error))
+    iris_h3::load_roots(ca_file).map_err(|error| Error::caused("iris", error))
 }
 
 pub fn join_host_port(host: &str, port: u16) -> String {
@@ -91,21 +91,24 @@ impl H3Transport {
         let denied = || Error::sentinel(Sentinel::H3EgressDenied);
         match error.kind() {
             Kind::Resolve if self.guarded => {
-                let message = format!("resolve h3 dial addr {authority}: {error}");
+                let message = format!("resolve h3 dial addr {authority}");
                 Error::not_sent(&message, vec![transport_failure(error)])
             }
             Kind::Unusable => {
                 let denied = denied();
-                let message = format!("{denied}: reject h3 dial addr {authority}: {error}");
+                let message = format!("{denied}: reject h3 dial addr {authority}");
                 Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
             Kind::Denied => {
                 let denied = denied();
-                let message = format!("{denied}: {error}");
+                let message = denied.to_string();
                 Error::not_sent(&message, vec![denied, transport_failure(error)])
             }
-            Kind::Protocol => Error::caused(format!("iris: {error}"), error),
-            Kind::Closed => transport_failure(error).stop(),
+            Kind::Protocol => Error::caused("iris", error),
+            Kind::Closed => Error::wrap(
+                Sentinel::Closed.text(),
+                vec![Error::sentinel(Sentinel::Closed), transport_failure(error)],
+            ),
             _ => transport_failure(error),
         }
     }
@@ -136,7 +139,7 @@ impl H3Transport {
 fn message(base: &BaseEndpoint, request: &Outgoing) -> Result<http::Request<()>, Error> {
     let uri: Uri = format!("{}{}", base.as_str(), request.target)
         .parse()
-        .map_err(|error| Error::caused(format!("build iris request: {error}"), error))?;
+        .map_err(|error| Error::caused("build iris request", error))?;
     let mut message = http::Request::new(());
     *message.method_mut() = request.method.clone();
     *message.uri_mut() = uri;

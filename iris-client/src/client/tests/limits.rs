@@ -5,7 +5,7 @@ use http::header::{LOCATION, RETRY_AFTER};
 use super::queries::media_request;
 use super::support::{ACCEPTED, Reply, Server, Turn, constant, serve, serve_protected};
 use crate::client::SendOptions;
-use crate::error::{Error, Sentinel};
+use crate::error::{Error, Sentinel, chain_text};
 
 const LIMIT: usize = 16 << 20;
 const STATUS: &str = r#"{"requestId":"r1","state":"queued","updatedAtEpochMs":1}"#;
@@ -23,10 +23,7 @@ async fn status_of(server: &Server) -> Result<(), Error> {
 
 async fn reply_of(server: &Server) -> Result<(), Error> {
     server
-        .builder()
-        .reply_retry(3)
-        .build()
-        .expect("client")
+        .client()
         .send_message("room-a", "hello", &keyed())
         .await
         .map(drop)
@@ -214,7 +211,7 @@ async fn a_refused_redirect_does_not_echo_credentials() {
         .send_message("room-a", "hello", &SendOptions::default())
         .await
         .expect_err("redirect refused");
-    let text = error.to_string();
+    let text = chain_text(&error);
     assert!(
         !text.contains("hunter2") && text.contains(&format!("to {target:?}")),
         "{text}"
@@ -237,7 +234,7 @@ async fn a_non_ascii_redirect_is_refused_with_its_origin() {
         "{error}"
     );
     assert!(
-        error.to_string().contains(&format!("to {target:?}")),
+        chain_text(&error).contains(&format!("to {target:?}")),
         "{error}"
     );
     assert_eq!(attacker.requests().len(), 0);
@@ -256,7 +253,7 @@ async fn a_scheme_relative_redirect_names_the_target_origin() {
         .expect_err("redirect refused");
     assert!(error.is_transport(), "{error}");
     assert!(
-        error.to_string().contains(&format!("to {target:?}")),
+        chain_text(&error).contains(&format!("to {target:?}")),
         "{error}"
     );
 }
@@ -362,7 +359,7 @@ async fn error_code_is_read_before_truncation_and_redaction() {
     let secret = r#"{"message":"Authorization: private-value","code":"CLIENT_REQUEST_ID_FAILED"}"#;
     let error = conflict(secret.to_owned()).await;
     assert_eq!(error.http_error_code(), Some("CLIENT_REQUEST_ID_FAILED"));
-    assert!(!error.to_string().contains("private-value"), "{error}");
+    assert!(!chain_text(&error).contains("private-value"), "{error}");
 }
 
 #[tokio::test]

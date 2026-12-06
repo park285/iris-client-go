@@ -271,6 +271,7 @@ async fn closed_handler_rejects_admission() {
     );
     assert_eq!(fixture.admission_count(), 0);
     assert_eq!(fixture.counters.counts(), ENQUEUE_FAILURE);
+    assert!(fixture.nonces.lock().expect("nonces").is_empty());
     for _ in 0..1000 {
         fixture
             .handler

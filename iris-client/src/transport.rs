@@ -115,5 +115,5 @@ pub fn spawn_driver(task: impl Future<Output = ()> + Send + 'static) -> Driver {
 }
 
 pub fn transport_failure(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::caused(error.to_string(), error)
+    Error::foreign(error)
 }

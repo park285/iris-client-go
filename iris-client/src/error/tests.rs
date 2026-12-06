@@ -2,6 +2,7 @@ use super::{
     Error, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_ALREADY_EXISTS,
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_FAILED, HTTP_ERROR_CODE_CLIENT_REQUEST_ID_OUTCOME_UNKNOWN,
     HTTP_ERROR_CODE_CLIENT_REQUEST_ID_PAYLOAD_MISMATCH, HttpError, Sentinel, TransportError,
+    chain_text,
 };
 
 fn http(status: u16, code: Option<&str>) -> Error {
@@ -197,58 +198,85 @@ fn client_request_id_conflict_predicates() {
 }
 
 #[test]
-fn stop_marks_retry_boundary_without_changing_classification() {
-    let error = http(429, None).stop().context("post /reply");
-    assert!(error.stops_retry() && error.is_rate_limited());
-    assert!(!http(429, None).stops_retry());
-}
-
-#[test]
-fn source_skips_the_retry_boundary_marker() {
-    let error = http(429, None)
-        .context("fetch")
-        .stop()
-        .context("post /reply");
-    let chain: Vec<String> =
-        std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
-            error.source()
-        })
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(
-        chain,
-        [
-            "post /reply: fetch: iris /reply returned 429",
-            "fetch: iris /reply returned 429",
-            "iris /reply returned 429",
-        ]
+fn closed_transport_is_never_retryable() {
+    let closed = Error::wrap(
+        Sentinel::Closed.text(),
+        vec![
+            Error::sentinel(Sentinel::Closed),
+            Error::message("connection closed"),
+        ],
     );
+    let error = transport(true, Some(closed)).context("post /reply");
+    assert!(error.is_closed() && error.is_transport(), "{error}");
+    assert!(!error.is_retryable(), "{error}");
+    assert!(transport(true, None).is_retryable());
 }
 
 #[test]
-fn source_skips_classification_markers_to_reach_the_cause() {
+fn each_level_displays_only_its_own_layer() {
     let cause = http(503, None).context("fetch epoch");
     let error = Error::not_sent("fetch epoch", vec![cause]).context("send reply");
-    let chain: Vec<String> =
-        std::iter::successors(Some(&error as &dyn std::error::Error), |error| {
-            error.source()
-        })
-        .map(ToString::to_string)
-        .collect();
     assert_eq!(
-        chain,
+        levels(&error),
         [
-            "send reply: iris: request not sent: fetch epoch",
+            "send reply",
             "iris: request not sent: fetch epoch",
-            "fetch epoch: iris /reply returned 503",
+            "fetch epoch",
             "iris /reply returned 503",
         ]
     );
-    let marked = Error::not_sent("denied", vec![Error::sentinel(Sentinel::H3EgressDenied)]);
     assert_eq!(
-        std::error::Error::source(&marked).map(ToString::to_string),
-        Some(Sentinel::NotSent.text().to_owned())
+        chain_text(&error),
+        "send reply: iris: request not sent: fetch epoch: fetch epoch: iris /reply returned 503"
     );
+    let marked = Error::not_sent("denied", vec![Error::sentinel(Sentinel::H3EgressDenied)]);
+    assert!(std::error::Error::source(&marked).is_none());
+}
+
+#[test]
+fn no_level_repeats_its_source_text() {
+    let io = || std::io::Error::other("connection reset");
+    let errors = [
+        crate::transport::transport_failure(io()).context("post /reply"),
+        Error::caused("build iris request", io()),
+        Error::wrap(
+            Sentinel::Closed.text(),
+            vec![
+                Error::sentinel(Sentinel::Closed),
+                crate::transport::transport_failure(io()),
+            ],
+        ),
+        transport(true, Some(Error::caused("connect iris.test:443", io()))).context("get /rooms"),
+        Error::not_sent("discover authentication epoch", vec![http(503, None)]),
+    ];
+    for error in errors {
+        let levels = levels(&error);
+        for pair in levels.windows(2) {
+            assert!(!pair[0].contains(&pair[1]), "{levels:?}");
+        }
+        assert!(
+            chain_text(&error).contains("connection reset") || chain_text(&error).contains("503")
+        );
+    }
+}
+
+#[test]
+fn wrapped_foreign_errors_are_their_own_sources() {
+    let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+    let error = crate::transport::transport_failure(refused).context("post /reply");
+    let io = std::error::Error::source(&error)
+        .and_then(|source| source.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    assert_eq!(io, Some(std::io::ErrorKind::ConnectionRefused));
+    assert_eq!(levels(&error).len(), 2);
+}
+
+fn levels(error: &Error) -> Vec<String> {
+    std::iter::successors(Some(error as &dyn std::error::Error), |error| {
+        error.source()
+    })
+    .map(ToString::to_string)
+    .collect()
 }
 
 #[test]
